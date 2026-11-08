@@ -9,6 +9,7 @@ which is the same path a keyed 384 kHz burst takes on the wire.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -101,6 +102,24 @@ def test_a_clean_384k_run_keeps_every_block_inside_its_period():
     assert "trace:" not in text, "no samples were given, so no trace is drawn"
 
 
+def test_idle_frames_after_a_burst_do_not_fake_blocks_or_stalls():
+    """PTT is down again: one control frame per block, recorded after the burst.
+
+    A recorder that stops after the transmit call returns still sees these.  They
+    must read as solo blocks at the radio's period, not as one long block, an
+    overrun, or a stall.
+    """
+    sends, wall = synthetic_blocks(blocks=10)
+    at = sends[-1][0] + BLOCK_PERIOD
+    for _ in range(6):
+        sends.append((at, 30.0))
+        at += BLOCK_PERIOD
+    text = report_for(sends, wall)
+    assert "sizes 1-8" in text, text
+    assert "0 overran" in text, text
+    assert "stalls: 0 gaps >5ms" in text, text
+
+
 def test_a_stall_is_reported_with_its_length_and_costs_rate():
     sends, wall = synthetic_blocks(blocks=20, stall_at=10, stall=0.012)
     text = report_for(sends, wall)
@@ -190,7 +209,16 @@ def test_a_keyed_384k_run_emits_whole_eight_frame_blocks():
     wall = (sends[-1][0] + sends[-1][1] * 1e-6) - sends[0][0]
     text = "\n".join(pacing_report(sends, (), wall=wall, frames=len(sends),
                                    rate=384_000))
-    assert "sizes 8-8" in text, text
     fps = float(text.split("-> ")[1].split("/s")[0])
     assert 0.7 * NEED_384K < fps < 1.3 * NEED_384K, f"{fps:.0f}/s: {text}"
     assert "inside send()" in text
+
+    # The burst loop sends eight frames per block, and the report must see that
+    # structure: no block can be larger than that, and a host that preempts the
+    # thread mid-burst may split one but cannot multiply them.  A regression to
+    # one frame per block would report eight times this many blocks.
+    assert "up to 8 frames" in text, text
+    blocks = int(re.search(r"blocks: (\d+) x up to 8 frames", text).group(1))
+    whole = len(sends) / 8
+    assert 0.95 * whole <= blocks <= 1.3 * whole, (
+        f"{blocks} blocks for {len(sends)} sends: {text}")

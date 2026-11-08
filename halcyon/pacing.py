@@ -121,16 +121,29 @@ def pacing_report(sends, samples=(), *, wall: float, airtime: float | None = Non
                f"(budget {1e6 / need:.0f}us/frame); inside send() {in_send:.3f}s "
                f"= {100 * in_send / wall:.0f}% of wall")
 
-    # Group sends back into the radio blocks they were paced in.
-    starts, spans, counts = [], [], []
-    for b in range(0, len(starts_all), per_block):
-        sl = slice(b, min(b + per_block, len(starts_all)))
-        block_start = starts_all[sl][0]
-        starts.append(block_start)
-        spans.append(float((starts_all[sl] + latency[sl] / 1e6).max() - block_start))
-        counts.append(sl.stop - sl.start)
-    starts = np.array(starts, dtype=float)
-    spans = np.array(spans, dtype=float)
+    # Group sends back into the radio blocks they were paced in.  Sends inside a
+    # block follow each other with no idle gap, the next block waits out what is
+    # left of the period, and an idle control frame is alone in its block.  Cut
+    # on that idle gap rather than every `per_block` sends, so a run that starts
+    # mid-burst or ends in idle frames cannot merge blocks or invent them; the
+    # cap keeps a block that overruns its period from swallowing the next one.
+    #
+    # The threshold is most of a period, not half of one: an idle frame leaves
+    # almost the whole period empty behind it, while a host that preempts a
+    # burst can leave a millisecond between two sends of the same block.
+    gap_limit = block_period * 0.9
+    groups, start_i = [], 0
+    for i in range(1, len(starts_all)):
+        idle = starts_all[i] - (starts_all[i - 1] + latency[i - 1] / 1e6)
+        if idle > gap_limit or i - start_i >= per_block:
+            groups.append(slice(start_i, i))
+            start_i = i
+    groups.append(slice(start_i, len(starts_all)))
+
+    starts = np.array([starts_all[sl][0] for sl in groups], dtype=float)
+    spans = np.array([float((starts_all[sl] + latency[sl] / 1e6).max()
+                            - starts_all[sl][0]) for sl in groups])
+    counts = [sl.stop - sl.start for sl in groups]
     overran = int((spans > block_period).sum())
     out.append(f"blocks: {spans.size} x up to {per_block} frames "
                f"(sizes {min(counts)}-{max(counts)}), span p50 "
