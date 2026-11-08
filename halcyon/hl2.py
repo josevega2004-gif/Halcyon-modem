@@ -62,6 +62,9 @@ PORT = 1024
 FRAME_BYTES = 1032
 SUBBUF = 512
 SLOTS_PER_FRAME = 2
+# 126 samples ride in one 1032-byte frame: two 512-byte sub-frames, each with
+# 16 bytes of control and 504 bytes of I/Q at 8 bytes a sample.
+SAMPLES_PER_FRAME = (SUBBUF - 8) // 8 * 2
 
 BOARDS = {
     0x00: "Metis",
@@ -387,7 +390,7 @@ class HermesLite:
 
     # -- threads -----------------------------------------------------------
     def _run_tx(self) -> None:
-        per_frame = (SUBBUF - 8) // 8 * 2  # 126 samples per 1032-byte frame
+        per_frame = SAMPLES_PER_FRAME
         # The watchdog only wants a frame every few milliseconds, so idle control
         # frames go at the 48 kHz pace whatever the receive rate.  Pacing them at
         # 126/rate put 3048 frames a second (3 MB/s) on the link at 384 kHz, where
@@ -432,7 +435,8 @@ class HermesLite:
                             [chunk, np.zeros(need - chunk.size, dtype=np.complex64)]
                         )
                     raw = iq_word_bytes(chunk)
-                for k in range(nframes):
+                k, failed = 0, 0
+                while k < nframes:
                     slots = self._round_robin(i)
                     i += 2
                     seg = None if raw is None else raw[
@@ -441,11 +445,22 @@ class HermesLite:
                     try:
                         self._sock.send(build_frame(self._seq, slots, mox=self._mox,
                                                     tx_bytes=seg))
-                        self._seq += 1
-                        self.tx_frames += 1
-                    except OSError as exc:
+                    except (OSError, AttributeError) as exc:
+                        # Keep the frame in hand for a transient failure, but a
+                        # socket that is actually gone fails every attempt: give
+                        # up on the burst instead of pacing silence into it for
+                        # the rest of the clip, and let transmit() see the miss.
                         self.last_error = str(exc)
-                        break
+                        failed += 1
+                        if failed >= 3:
+                            self._tx_done.set()
+                            break
+                        time.sleep(0.0005)
+                        continue
+                    self._seq += 1
+                    self.tx_frames += 1
+                    k += 1
+                    failed = 0
 
     def _run_rx(self) -> None:
         while not self._stop.is_set():
@@ -523,7 +538,9 @@ class HermesLite:
         self._mox = bool(on)
 
     def transmit(self, iq: np.ndarray, rate: float, timeout: float = 10.0) -> float:
-        """Key PTT, ship baseband IQ at `rate`, drop PTT.  Returns airtime."""
+        """Key PTT, ship baseband IQ at `rate`, drop PTT.  Returns the airtime
+        that actually went out -- the clip's, only if every frame was sent.
+        """
         iq = np.asarray(iq, dtype=np.complex64).ravel()
         if rate and abs(rate - self.rate) > 1e-6:
             iq = resample(iq, float(rate), float(self.rate))
@@ -539,12 +556,18 @@ class HermesLite:
             self._mox = True
             self._tx_done.clear()
         airtime = iq.size / float(self.rate)
+        sent0 = self.tx_frames
         self._tx_done.wait(timeout=min(timeout, airtime + 2.0))
+        # Only frames the TX thread got onto the socket count: the clip is not
+        # sent just because its samples were consumed, and a link that drops
+        # leaves this short.  The tail block may still be in flight, so a whole
+        # clip can read a frame or two short.
+        sent = (self.tx_frames - sent0) * SAMPLES_PER_FRAME / float(self.rate)
         time.sleep(0.12)  # let the last samples leave before unkeying
         self._mox = False
         with self._lock:
             self._tx_iq = np.zeros(0, dtype=np.complex64)
-        return round(airtime, 3)
+        return round(min(airtime, sent), 3)
 
     # -- reporting ---------------------------------------------------------
     def status(self) -> dict:

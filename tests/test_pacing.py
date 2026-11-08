@@ -14,6 +14,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 
 from halcyon.hl2 import HermesLite
 from halcyon.pacing import BLOCK_PERIOD, RateTrace, TimingSock, pacing_report
@@ -51,6 +52,32 @@ class SpinSock:
 
     def close(self):
         self.closed = True
+
+
+class DyingSock:
+    """A socket that carries `after` keyed frames, then the link drops.
+
+    Only MOX frames spend the budget: the TX thread sends idle control frames
+    before transmit() is called, so counting those would make the test depend
+    on how long the thread ran first.
+    """
+
+    def __init__(self, after=0):
+        self.after = after
+        self.sent = 0  # keyed frames carried
+
+    def send(self, data):
+        if data[11] & 0x01:
+            if self.sent >= self.after:
+                raise OSError(101, "Network is unreachable")
+            self.sent += 1
+        return len(data)
+
+    def recv(self, size):
+        raise OSError(101, "Network is unreachable")
+
+    def close(self):
+        pass
 
 
 def synthetic_blocks(blocks=40, per_block=8, period=BLOCK_PERIOD, send_us=30.0,
@@ -222,3 +249,42 @@ def test_a_keyed_384k_run_emits_whole_eight_frame_blocks():
     whole = len(sends) / 8
     assert 0.95 * whole <= blocks <= 1.3 * whole, (
         f"{blocks} blocks for {len(sends)} sends: {text}")
+
+
+def _transmit_on(sock, samples=9600, rate=48_000, timeout=20.0):
+    """One transmit() against `sock`, with the TX thread started and stopped."""
+    radio = HermesLite("127.0.0.1", rate=rate)
+    radio._sock = sock
+    radio._stop.clear()
+    threading.Thread(target=radio._run_tx, daemon=True).start()
+    try:
+        return radio, radio.transmit(np.ones(samples, dtype=np.complex64),
+                                     rate, timeout=timeout)
+    finally:
+        radio._stop.set()
+        radio.close()
+
+
+def test_a_socket_that_is_already_gone_reports_no_airtime():
+    """The clip's samples were consumed, but nothing reached the radio."""
+    sock = DyingSock(after=0)
+    radio, air = _transmit_on(sock, samples=48_000)
+    assert sock.sent == 0
+    assert air == 0.0, f"a second of audio reported as sent on a dead link: {air}"
+    assert "unreachable" in radio.last_error
+
+
+def test_a_socket_that_dies_mid_burst_reports_only_what_went_out():
+    sock = DyingSock(after=24)
+    radio, air = _transmit_on(sock, samples=48_000)
+    assert sock.sent == 24
+    # 24 frames of 126 samples at 48 kHz, not the whole second of audio.
+    assert air == pytest.approx(24 * 126 / 48_000, abs=0.004), air
+    assert radio.last_error
+
+
+def test_a_healthy_socket_still_reports_the_whole_clip():
+    sock = SpinSock(spin=20e-6)
+    radio, air = _transmit_on(sock, samples=9600)  # 0.2 s at 48 kHz
+    assert air == pytest.approx(0.2, abs=0.006), air
+    assert radio.last_error == ""
