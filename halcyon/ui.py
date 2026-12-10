@@ -515,11 +515,19 @@ def _radio_transmit(req: dict) -> dict:
     if req.get("drive") is not None:
         r.configure(drive=int(req["drive"]))
     tx, blocks = modem.build(data, idx, seq=1)
+    clip_s = round(tx.size / float(phy.fs), 3)
     air = r.transmit(tx.astype(np.complex64), float(phy.fs))
-    return {
+    # transmit() only counts the samples that reached the socket, so a link that
+    # dies mid-burst comes back short instead of raising.  The tail block can lag
+    # a frame or two; past that the burst never went out, and the page has to say
+    # so rather than showing a truncated burst as a transmission.
+    ok = clip_s - air < 0.02
+    out = {
         "source": "radio",
         "profile": profile,
+        "ok": ok,
         "airtime_s": air,
+        "expected_s": clip_s,
         "drive": r.drive,
         "sent": {
             "bytes": len(data),
@@ -531,6 +539,12 @@ def _radio_transmit(req: dict) -> dict:
         },
         "status": radio_status(),
     }
+    if not ok:
+        why = str(getattr(r, "last_error", "") or "the link stopped taking frames")
+        out["error"] = (
+            f"burst cut short: {air} s of {clip_s} s went out — {why}"
+        )
+    return out
 
 
 # -------------------------------------------------------------------- services

@@ -612,6 +612,14 @@ async function radioSend(text, m) {
       profile: S.profile, mcs: S.level, text,
       drive: parseInt($('#radDrive').value, 10)
     });
+    if (d.ok === false) {
+      // A short airtime means the burst stopped going out; show what reached the
+      // radio instead of reporting the burst as sent.
+      addNote(`burst cut short — ${d.airtime_s} s of ${d.expected_s} s went out: ${d.error}`, 'bad');
+      $('#stAir').textContent = `${d.airtime_s} s`;
+      $('#stBurst').textContent = `${d.sent.blocks} blk`;
+      return;
+    }
     if (d.error) throw new Error(d.error);
     addNote(`keyed ${d.airtime_s} s at drive ${d.drive} · one half-duplex radio cannot hear its ` +
             `own burst — Listen with a second receiver on frequency`);
