@@ -16,3 +16,7 @@ cpp/build/
 .DS_Store
 *.swp
 
+# bench logs and lock files
+*.log
+.watch_wired.lock
+
