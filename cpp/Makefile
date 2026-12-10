@@ -4,10 +4,13 @@ BUILD := build
 BIN := $(BUILD)/halcyon-modem
 TUI := $(BUILD)/halcyon-tui
 GUI := $(BUILD)/halcyon-gui
+GTK := $(BUILD)/halcyon-gtk
 QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Network 2>/dev/null)
 QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Network 2>/dev/null)
+GTK_CFLAGS := $(shell pkg-config --cflags gtk4 2>/dev/null)
+GTK_LIBS := $(shell pkg-config --libs gtk4 2>/dev/null)
 
-.PHONY: all clean selftest tables tui gui
+.PHONY: all clean selftest tables tui gui gtk
 
 all: $(BIN) $(TUI)
 
@@ -28,6 +31,15 @@ $(GUI): src/gui.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -fPIC -o $@ src/gui.cpp $(QT_LIBS)
 
 gui: $(GUI)
+
+# The operator station as a GTK 4 window; the Qt GUI above is the compact
+# alternative.  Like the Qt target this is optional: plain `make` and
+# `make selftest` do not need GTK.
+$(GTK): src/gtk.cpp src/gtk_window.inc | $(BUILD)
+	@test -n "$(GTK_LIBS)" || { echo "GTK 4 not found (install libgtk-4-dev)" >&2; exit 1; }
+	$(CXX) $(CXXFLAGS) $(GTK_CFLAGS) -o $@ src/gtk.cpp $(GTK_LIBS)
+
+gtk: $(GTK)
 
 $(BUILD):
 	mkdir -p $(BUILD)

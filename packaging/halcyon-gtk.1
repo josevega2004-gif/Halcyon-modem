@@ -1,0 +1,57 @@
+.TH HALCYON-GTK 1 "November 2026" "halcyon 0.1.1" "User Commands"
+.SH NAME
+halcyon-gtk \\- GTK 4 window for the Halcyon console
+.SH SYNOPSIS
+.B halcyon-gtk
+[\\fB\\-\\-url\\fR \\fIURL\\fR] [\\fB\\-\\-check\\fR] [\\fB\\-\\-send\\fR \\fITEXT\\fR]
+[\\fB\\-\\-screenshot\\fR \\fIFILE\\fR]
+.SH DESCRIPTION
+.B halcyon-gtk
+is the Halcyon operator station as a native GTK 4 window: a scrolling control
+rail for the radio, modem host, TCI, CAT, bandwidth, speed level, propagation
+and S-meter; the receiver spectrum and the waterfall of the last burst across
+the dial; the message log, whose TX and RX cards carry their mode, block count
+and S/N; and the compose bar and status line.  It is a client of
+.BR halcyon (1)'s
+loopback API, so the console must be running.
+.PP
+It is the primary operator window where GTK 4 is available.
+.BR halcyon-gui (1)
+is the Qt alternative and
+.BR halcyon-tui (1)
+the terminal one.  Like those front ends it is optional: the package ships it
+only where GTK 4 was available when it was built, which in practice means a
+native build.  On architectures whose package was cross-built, use
+.BR halcyon-tui (1)
+instead; it needs no display.
+.SH OPTIONS
+.TP
+.BR \\-\\-url " " \\fIURL\\fR
+Console to attach to.  Defaults to \\fIhttp://127.0.0.1:8730\\fR.
+.TP
+.B \\-\\-check
+Print the console state and exit without opening a window.
+.TP
+.BR \\-\\-send " " \\fITEXT\\fR
+Send a message through the simulated channel and show what the console
+decoded.
+.TP
+.BR \\-\\-screenshot " " \\fIFILE\\fR
+Draw the window, save it as a PNG and exit.  On a machine without a display,
+run it under \\fBxvfb-run\\fR.
+.SH ENVIRONMENT
+.TP
+.B HALCYON_URL
+Console URL used when \\fB\\-\\-url\\fR is absent.
+.TP
+.B HALCYON_MYCALL
+Call sign reported when the window starts the modem host.
+.TP
+.B GDK_BACKEND
+Set to \\fIx11\\fR to select the X11 backend on a Wayland desktop.
+.SH SEE ALSO
+.BR halcyon (1),
+.BR halcyon-gui (1),
+.BR halcyon-tui (1)
+.SH AUTHOR
+The Halcyon authors.
