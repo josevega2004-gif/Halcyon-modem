@@ -118,6 +118,14 @@ exec python3 -m halcyon.switch "$@"
 LAUNCHER
 chmod 0755 "$pkgroot/usr/bin/halcyon-switch"
 
+cat > "$pkgroot/usr/bin/halcyon-ssb" <<'LAUNCHER'
+#!/bin/sh
+# Sound-card SSB and PTT front end.
+# See halcyon-ssb(1) and /usr/share/doc/halcyon/SSB.md.
+exec python3 -m halcyon.ssb "$@"
+LAUNCHER
+chmod 0755 "$pkgroot/usr/bin/halcyon-ssb"
+
 echo "==> building halcyon-modem and halcyon-tui"
 make -s -C "$root/cpp" BUILD="$build/cpp" CXX="$cxx" \
      CXXFLAGS="-O2 -std=c++17 -Wall -Wextra -I$root/cpp/include ${extra_flags[*]:-}" \
@@ -152,6 +160,27 @@ if [ "$arch" = "$(dpkg --print-architecture)" ] \
     gui_depends=", libqt6widgets6 (>= $qt_version), libqt6network6 (>= $qt_version), qt6-qpa-plugins (>= $qt_version)"
 else
     echo "==> halcyon-gui skipped: Qt 6 for $arch is not available on this build host"
+fi
+
+# The GTK window follows the same rule: build it only for a native arch whose
+# pkg-config can see GTK 4, so a cross build never links the host's toolkit.
+gtk_built=0
+gtk_depends=""
+if [ "$arch" = "$(dpkg --print-architecture)" ] \
+        && command -v pkg-config >/dev/null 2>&1 \
+        && pkg-config --exists gtk4 2>/dev/null; then
+    echo "==> building halcyon-gtk"
+    make -s -C "$root/cpp" BUILD="$build/cpp" CXX="$cxx" \
+         CXXFLAGS="-O2 -std=c++17 -Wall -Wextra -I$root/cpp/include" \
+         gtk >/dev/null
+    install -m 0755 "$build/cpp/halcyon-gtk" "$pkgroot/usr/bin/halcyon-gtk"
+    elfs+=("$pkgroot/usr/bin/halcyon-gtk")
+    gtk_built=1
+    gtk_version=$(pkg-config --modversion gtk4)
+    [ -n "$gtk_version" ] || { echo "build_deb.sh: cannot read the GTK version" >&2; exit 1; }
+    gtk_depends=", libgtk-4-1 (>= $gtk_version)"
+else
+    echo "==> halcyon-gtk skipped: GTK 4 for $arch is not available on this build host"
 fi
 
 # Never ship a binary built for the wrong machine.
@@ -190,6 +219,8 @@ install -m 0644 "$root/docs/PAT.md" \
     "$pkgroot/usr/share/doc/halcyon/PAT.md"
 install -m 0644 "$root/docs/VARAC.md" \
     "$pkgroot/usr/share/doc/halcyon/VARAC.md"
+install -m 0644 "$root/docs/SSB.md" \
+    "$pkgroot/usr/share/doc/halcyon/SSB.md"
 install -m 0644 "$root/CREDITS.md" \
     "$pkgroot/usr/share/doc/halcyon/CREDITS.md"
 gzip -9n -c "$here/halcyon.1"        > "$pkgroot/usr/share/man/man1/halcyon.1.gz"
@@ -197,8 +228,11 @@ gzip -9n -c "$here/halcyon-modem.1"  > "$pkgroot/usr/share/man/man1/halcyon-mode
 gzip -9n -c "$here/halcyon-tui.1"    > "$pkgroot/usr/share/man/man1/halcyon-tui.1.gz"
 gzip -9n -c "$here/halcyon-host.1"   > "$pkgroot/usr/share/man/man1/halcyon-host.1.gz"
 gzip -9n -c "$here/halcyon-switch.1" > "$pkgroot/usr/share/man/man1/halcyon-switch.1.gz"
+gzip -9n -c "$here/halcyon-ssb.1" > "$pkgroot/usr/share/man/man1/halcyon-ssb.1.gz"
 [ "$gui_built" = 1 ] && gzip -9n -c "$here/halcyon-gui.1" \
     > "$pkgroot/usr/share/man/man1/halcyon-gui.1.gz"
+[ "$gtk_built" = 1 ] && gzip -9n -c "$here/halcyon-gtk.1" \
+    > "$pkgroot/usr/share/man/man1/halcyon-gtk.1.gz"
 
 cat > "$pkgroot/usr/share/doc/halcyon/changelog.Debian" <<EOF
 halcyon ($deb_version) unstable; urgency=medium
@@ -218,11 +252,13 @@ chmod 0755 "$pkgroot/usr/bin/halcyon" "$pkgroot/usr/bin/halcyon-modem" \
            "$pkgroot/usr/bin/halcyon-tui" "$pkgroot/usr/bin/halcyon-host" \
            "$pkgroot/usr/bin/halcyon-switch"
 [ "$gui_built" = 1 ] && chmod 0755 "$pkgroot/usr/bin/halcyon-gui"
+[ "$gtk_built" = 1 ] && chmod 0755 "$pkgroot/usr/bin/halcyon-gtk"
 
 size=$(du -sk --exclude=DEBIAN "$pkgroot" | cut -f1)
 sed -e "s|@VERSION@|$deb_version|" -e "s|@ARCH@|$arch|" \
     -e "s|@MAINT@|$maint|" -e "s|@SIZE@|$size|" -e "s|@LIBC@|$glibc|" \
     -e "s|@GUI_DEPENDS@|$gui_depends|" \
+    -e "s|@GTK_DEPENDS@|$gtk_depends|" \
     "$here/control.in" > "$pkgroot/DEBIAN/control"
 chmod 0644 "$pkgroot/DEBIAN/control"
 

@@ -26,22 +26,28 @@ so the two packages can never disagree about it.
 | `/usr/bin/halcyon` | the console, `python3 -m halcyon.ui` |
 | `/usr/bin/halcyon-modem` | the C++17 modem core, compiled for this architecture |
 | `/usr/bin/halcyon-tui` | the terminal front end, for machines without a browser |
-| `/usr/bin/halcyon-gui` | the Qt 6 window, when Qt 6 was available for the build |
+| `/usr/bin/halcyon-gtk` | the operator station as a GTK 4 window, when GTK 4 was available for the build |
+| `/usr/bin/halcyon-gui` | the compact Qt 6 alternative window, when Qt 6 was available |
+| `/usr/bin/halcyon-ssb` | the sound-card SSB/PTT front end |
 | `/usr/lib/python3/dist-packages/halcyon/` | modem, link layer, radio clients, web UI |
 | `/usr/share/man/man1/halcyon*.1.gz` | man pages |
 | `/usr/share/doc/halcyon/` | copyright, changelog, PAT/VarAC guides, credits |
 
 `Depends: python3, python3-numpy, python3-scipy`; `Recommends: hamlib-utils`
-for CAT control, since `rigctld` only matters if you drive a rig through it.  A
+for CAT control, plus `python3-sounddevice` and `python3-serial` for the SSB
+front end, since those only matter if you drive a rig through audio.  A
 package that carries the Qt window also depends on `libqt6widgets6`,
 `libqt6network6` and `qt6-qpa-plugins`, each at least the Qt version the window
 was built against (so a Qt 6.10 build will not install onto a Qt 6.4 system).
+A package that carries the GTK window likewise depends on `libgtk-4-1` at
+least the GTK version it was built against.
 
 The package is architecture-specific rather than `Architecture: all` only
 because of the C++ binaries; the console itself is pure Python.  `halcyon-tui`
-is POSIX-only and ships on every architecture; `halcyon-gui` is built only on a
-native build that has Qt 6 for the target, so an arm64 cross build carries the
-terminal front end instead of the window. Building for arm64 therefore needs an
+is POSIX-only and ships on every architecture; `halcyon-gui` and `halcyon-gtk`
+are built only on a native build whose pkg-config can see Qt 6 or GTK 4 for the
+target, so an arm64 cross build carries the terminal front end instead of the
+windows. Building for arm64 therefore needs an
 aarch64 compiler — install `g++-aarch64-linux-gnu`, or let
 `tools/get_cross_toolchain.sh` unpack the cross packages into `.toolchain/`
 (no root) and pass `CROSS_ROOT=.toolchain/root`. The script refuses to build a

@@ -50,7 +50,10 @@ waterfall across the dial, a speed-level ladder down the side, an S-meter, and a
 message box whose bursts go out through the simulated channel and come back as
 received traffic — each burst's mode, block count and reported S/N sit in the
 message header, and a burst that cannot close says so instead of pretending.
-Fading, S/N and QSB are controls rather than constants.
+Fading, S/N and QSB are controls rather than constants.  The [GTK 4
+station](#gtk-4-station) below is the same interface as a native window and is
+the primary operator UI; the page remains for machines without GTK and for a
+quick look in a browser.
 
 `halcyon/ui/halcyon-standalone.html` is the same terminal as one file with no
 server behind it: open it from disk and it runs. A browser cannot run the LDPC
@@ -85,10 +88,33 @@ connect the first HL2, `x` disconnect it, `r` refresh, `q` quit.  `--once`
 prints one frame and exits and `--send TEXT` works with it, so the terminal view
 is scriptable; a piped stdout does the same.
 
+### GTK 4 station
+
+The operator interface is the native GTK 4 station.  It is a client of the
+loopback API, so the console must be running first:
+
+```bash
+make -C cpp gtk              # needs GTK 4 (libgtk-4-dev)
+./cpp/build/halcyon-gtk      # --url http://127.0.0.1:8730
+```
+
+![The GTK 4 station: the radio and control rail down the side, the receiver
+spectrum across the dial, and the decoded messages below](docs/halcyon-gtk.png)
+
+It is the browser station in a native window: a 300 px scrolling rail with
+panels for the radio, modem host, TCI, CAT, bandwidth, speed level, propagation
+and the S-meter; the scope across the dial with the receiver spectrum and the
+waterfall of the last burst; the message log, whose TX and RX cards carry the
+same mode, block count and S/N header as the page; and the compose bar and
+status line below.  Every panel drives the console's JSON API --- the window
+never opens a radio itself --- and `--check`, `--send` and `--screenshot` work
+as they do for the other front ends.  GTK is optional: plain `make` and
+`make -C cpp selftest` neither build nor need it.
+
 ### Qt 6 window
 
-Where there is a display, the same console also has a Qt 6 window, again a
-client of the loopback API:
+Where a station has Qt 6 but not GTK 4, the same console also has a Qt 6
+window, again a client of the loopback API:
 
 ```bash
 make -C cpp gui              # needs Qt 6 Widgets and Network (qt6-base-dev)
@@ -98,16 +124,44 @@ make -C cpp gui              # needs Qt 6 Widgets and Network (qt6-base-dev)
 ![The Qt 6 window: status rows, the waterfall of a decoded burst on the left and
 its transcript on the right](docs/halcyon-gui.png)
 
-It shows the status rows, the receiver spectrum or the last burst's waterfall,
-the transcript, and controls for profile, rung, frequency, messages, link
-tests, the host service and HL2 discovery.  Qt is optional: plain `make` and
-`make -C cpp selftest` neither build nor need it.
+It is the compact alternative: the status rows, the receiver spectrum or the
+last burst's waterfall, the transcript, and controls for profile, rung,
+frequency, messages, link tests, the host service and HL2 discovery.  Qt is
+optional too.
 
 `/console` is the bench view: frame anatomy, the capture as a waterfall and
 spectrum, per-block CRC results, the offset the synchroniser found, a chart of
 rate against measured threshold, and a short ARQ transfer with goodput.  Ticking
 *Second look* there decodes the same burst again on the sum of its stored LLRs,
 which is soft combining made visible.
+
+## SSB rig (sound card)
+
+`halcyon-ssb` puts the modem on a normal SSB transceiver: it converts the 12 kHz
+complex baseband to audio, keys PTT through a serial line, `rigctld` or VOX,
+and decodes what the receiver returns.  The audio dependencies are optional:
+
+```
+pip install 'halcyon-modem[ssb]'
+halcyon-ssb --list-devices
+halcyon-ssb --selftest
+halcyon-ssb --send "test de halcyon k" --ptt serial --serial-port /dev/ttyUSB0
+halcyon-ssb --receive 5 --device-in 1
+halcyon-ssb --arq-send "acknowledged message" --ptt serial --serial-port /dev/ttyUSB0
+halcyon-ssb --arq-receive 30 --device-in 1
+halcyon-ssb --send "cq" --ptt rigctld --freq 14074000 --sideband usb --filter 2800
+halcyon-host --ssb --geometry wide --ptt serial --serial-port /dev/ttyUSB0
+```
+
+The wide profile needs a 2.8 kHz audio passband; on a 2.4 kHz filter use
+`--geometry compact` (492 Hz), and `--geometry narrow` is the 2.7 kHz
+band-plan profile.  With the ARQ flags the front end runs a continuous receiver
+and a selective-repeat sender: only the blocks missing from the ACK bitmap are
+sent again.  Without them it sends one frame at a time.  `halcyon-host --ssb`
+puts the same ARQ session behind PAT/VarAC's normal 8300/8301 ports; the host's
+default simulated channel remains available without `--ssb`.
+[`docs/SSB.md`](docs/SSB.md) covers radio settings, PTT wiring, levels, ARQ and
+the passband table.
 
 ## PAT and Winlink
 
@@ -122,6 +176,10 @@ halcyon-switch on --mycall N0CALL
 pat connect varahf:///N0CALL
 halcyon-switch off
 ```
+
+For a real SSB link, start the host directly with `--ssb` and the radio options
+(`halcyon-host --ssb ...`); PAT still dials the same two ports.  `halcyon-switch`
+starts the simulated host, so use it only for the bench path.
 
 A 500 Hz start is a hard ceiling, not a fixed profile: the host may step down
 to the 375 Hz deep or 234 Hz nano geometry when the simulated S/N is low, but

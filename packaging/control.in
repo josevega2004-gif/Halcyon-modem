@@ -3,8 +3,8 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: @MAINT@
 Installed-Size: @SIZE@
-Depends: libc6 (>= @LIBC@), python3 (>= 3.10), python3-numpy, python3-scipy@GUI_DEPENDS@
-Recommends: hamlib-utils
+Depends: libc6 (>= @LIBC@), python3 (>= 3.10), python3-numpy, python3-scipy@GUI_DEPENDS@@GTK_DEPENDS@
+Recommends: hamlib-utils, python3-sounddevice, python3-serial
 Section: hamradio
 Priority: optional
 Description: open HF data modem (OFDM + LDPC, 2.75 kHz)
@@ -14,9 +14,12 @@ Description: open HF data modem (OFDM + LDPC, 2.75 kHz)
  .
  It brings a browser console for the waterfall, speed ladder and transcript; a
  terminal front end (halcyon-tui) for machines without a browser and, where Qt
- 6 is available, a Qt window (halcyon-gui); a host-mode TCP service so PAT,
+ 6 or GTK 4 is available, a Qt or GTK window (halcyon-gui, halcyon-gtk); a host-mode TCP service so PAT,
  Winlink Express and VarAC can attach; clients for a Hermes Lite 2 and for TCI
  radios; and full CAT control of any rig that Hamlib's rigctld drives.
+ .
+ halcyon-ssb carries the modem over a normal SSB transceiver, with sound-card
+ audio and PTT through a serial RTS/DTR line, rigctld or VOX.
  .
  The package also installs halcyon-modem, a C++17 implementation of the modem
  core that decodes a 384 ms burst in about 45 ms.
