@@ -58,8 +58,42 @@ Useful options:
 | `--bandwidth 500\|2300\|2750` | Default geometry selector. `500` is a hard ceiling: the host starts on the compact profile (492 Hz low-speed ladder), may narrow to 375 Hz below −4 dB and 234 Hz below −12 dB, and clamps a later `BW2300`/`BW2750` to 500. `2300` and `2750` use the wide profile (2.74 kHz occupied). |
 | `--host ADDRESS` | Bind address, default `127.0.0.1`. Leave it on loopback. |
 | `--cmd-port`, `--data-port` | Port numbers, default 8300 and 8301. Change these only if you also change PAT. |
-| `--snr DB`, `--channel NAME` | Simulated link conditions (`awgn`, `good`, `moderate`, `poor`). |
-| `--no-echo` | Do not return decoded data to the client that wrote it. |
+| `--ssb` | Carry the data plane over the SSB front end instead of the simulated channel. |
+| `--snr DB`, `--channel NAME` | Simulated link conditions (`awgn`, `good`, `moderate`, `poor`); ignored with `--ssb`. |
+| `--no-echo` | Do not return decoded data to the client that wrote it; simulated mode only. |
+
+### Over SSB
+
+The host can put the PAT/VarAC byte stream on a normal SSB rig. PAT still dials
+the same two loopback ports; only the host's data plane changes:
+
+```
+halcyon-host --ssb --geometry wide --ptt serial --serial-port /dev/ttyUSB0 \
+            --mycall N0CALL
+```
+
+`--geometry` selects the audio footprint and defaults to `compact` when
+`--bandwidth` is 500, otherwise `wide`. Use `--geometry narrow` for a 2.7 kHz
+filter, or `compact` (492 Hz) / `robust` (562 Hz) for a 2.4 kHz filter. The
+PAT `BW...` selector is still recorded, but the SSB geometry is fixed when the
+host starts; restart with the geometry that matches the radio instead of
+waiting for an automatic profile change.
+
+The remaining SSB options are the same ones `halcyon-ssb` uses: `--mcs`,
+`--blocks`, `--ack-timeout`, `--max-attempts`, `--device-in`, `--device-out`,
+`--rate`, `--offset`, `--lead`, `--tail`, `--tx-gain`, `--rx-gain`, and the
+`--ptt`/`--serial-port`/`--ptt-line`/`--invert`/`--rigctld` group. See
+[`SSB.md`](SSB.md) for radio settings and PTT wiring.
+
+The host's receive thread delivers bytes heard from the far end to every
+attached data client. A local write goes on the air; it is not echoed locally.
+Bytes that arrive while the host link is not connected are dropped, so bring
+the link up (`CONNECT`) before the far end starts sending.
+Both stations must run a host with `--ssb`, use the same sideband, and tune
+within the modem's carrier-offset range. There is no carrier sense: one station
+transmits at a time. `halcyon-switch` starts the simulated host, so use the
+direct `halcyon-host --ssb` command (or a service unit with those flags) for a
+real radio.
 
 To have it start at login instead, save this as
 `~/.config/systemd/user/halcyon-host.service`:
@@ -152,7 +186,9 @@ PY
 ```
 
 The data port echoes the bytes back decoded from the far end of the simulated
-link, so `hello` coming back means the whole chain works.
+link, so `hello` coming back means the whole chain works. In `--ssb` mode a
+local write goes on the air and the far end's bytes are delivered to attached
+data clients; there is no local echo.
 
 ## Troubleshooting
 

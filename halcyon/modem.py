@@ -14,6 +14,8 @@ from .bits import bits_to_bytes, bytes_to_bits, crc16
 from .frame import (
     FT_ACK,
     FT_DATA,
+    FT_EOT,
+    FT_EOT_ACK,
     HEADER_INFO_BITS,
     HEADER_PAYLOAD_BITS,
     MAX_BLOCKS,
@@ -53,6 +55,11 @@ class RxResult:
     cfo_hz: float = 0.0
     sync_ok: bool = False
     header_iterations: int = 0
+    # Where the acquired frame sits in the capture.  A continuous receiver
+    # needs to drop exactly the frame it decoded and keep the rest, instead of
+    # re-scanning (and re-decoding) the same preamble on the next chunk.
+    start_sample: int = -1
+    samples: int = 0
     # Per-block LLRs from the last receive, so the link layer can sum a
     # retransmission onto the first attempt instead of starting cold.
     block_llrs: object = None
@@ -244,6 +251,34 @@ class Modem:
         return np.concatenate([self.phy.preamble, hdr_wave])
 
     # -------------------------------------------------------------------- receive
+    def build_eot(
+        self, seq: int = 0, ack: bool = False, snr_db: float = 0.0
+    ) -> np.ndarray:
+        """Build a header-only end-of-session control frame.
+
+        ``ack=False`` is the sender's EOT announcement; ``ack=True`` is the
+        peer's EOT-ACK.  Both fit in the existing header, so a receiver that
+        does not know the new type simply sees a header-only frame.
+        """
+        hdr = header_info(
+            version=2,
+            ftype=FT_EOT_ACK if ack else FT_EOT,
+            mcs=0,
+            blocks=0,
+            payload_bits=0,
+            seq=seq & 0xFF,
+            ack_bitmap=0,
+            snr_code=snr_to_code(snr_db),
+            mcs_sugg=0,
+        )
+        hdr_wave = self.phy.modulate(self._header_symbols(hdr))
+        # As with an ACK, a control frame has no payload whose repetition can
+        # protect its header.  Narrow profiles need the extra copies.
+        min_rep = 4 if int(getattr(self.phy, "header_syms", 2)) >= 4 else 1
+        if min_rep > 1:
+            hdr_wave = np.tile(hdr_wave, min_rep)
+        return np.concatenate([self.phy.preamble, hdr_wave])
+
     def receive(self, rx: np.ndarray, prior: list | None = None) -> RxResult:
         rx = np.asarray(rx, dtype=complex)
         res = RxResult()
@@ -253,6 +288,7 @@ class Modem:
         start, cfo = acq
         res.cfo_hz = cfo
         res.sync_ok = True
+        res.start_sample = int(start)
         rx = self.phy.derotate(rx, cfo)
         sym_len = self.phy.sym_len
         h_off = start + self.phy.preamble_syms * sym_len
@@ -326,6 +362,9 @@ class Modem:
         res.snr_db = snr_h
         if hdr["ftype"] == FT_ACK or res.blocks == 0:
             res.blocks_ok = np.zeros(0, dtype=bool)
+            # samples is a count from start_sample, not an absolute end offset;
+            # the caller drops exactly the frame it just decoded.
+            res.samples = int(h_off - start + hs * hr * sym_len)
             return res
 
         blocks = res.blocks
@@ -343,8 +382,10 @@ class Modem:
             if need - rx.size > sym_len:
                 res.blocks_ok = np.zeros(blocks, dtype=bool)
                 res.block_bits = [np.zeros(0, dtype=np.uint8) for _ in range(blocks)]
+                res.samples = int(need - start)
                 return res
             rx = np.pad(rx, (0, need - rx.size))
+        res.samples = int(p_off - start + n_syms * sym_len)
         _mode = mcs(res.mcs, self.phy)
         if _mode.kind == "mfsk":
             from .frame import header_power_db

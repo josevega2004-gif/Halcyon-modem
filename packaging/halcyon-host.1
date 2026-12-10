@@ -13,6 +13,12 @@ match what PAT expects.
 The service runs in the foreground and stops on SIGINT or SIGTERM.  Bytes a
 client writes to the data port are carried through the modem and returned
 decoded, which makes the path testable without a second station.
+.PP
+With \fB\-\-ssb\fR the data plane is a selective-repeat ARQ session over the
+sound-card SSB front end.  PAT and VarAC still use the same two loopback ports;
+the far end's bytes are delivered to attached data clients while the link is
+connected (bytes heard before \fBCONNECT\fR are dropped) and local writes are
+not echoed.  The host's SSB geometry is fixed at startup.
 .SH OPTIONS
 .TP
 .BR \-\-host " " \fIADDRESS\fR
@@ -39,7 +45,68 @@ Simulated link signal-to-noise ratio.  Default \fB10\fR.
 Simulated channel.  Default \fBawgn\fR.
 .TP
 .B \-\-no\-echo
-Do not return decoded data to the client that wrote it.
+Do not return decoded data to the client that wrote it.  This applies to the
+simulated channel only.
+.TP
+.B \-\-ssb
+Carry host data over the sound-card SSB front end instead of the simulated
+channel.
+.TP
+.BR \-\-geometry " " \fIwide|narrow|robust|compact|deep|nano\fR
+SSB geometry.  Defaults to \fBcompact\fR when \fB\-\-bandwidth\fR is 500 and to
+\fBwide\fR otherwise.  It is fixed at startup.
+.TP
+.BR \-\-mcs " " \fIINDEX\fR
+Starting ARQ rung.  Default is rung 4, or the top rung when the ladder is
+shorter.
+.TP
+.BR \-\-device\-in " " \fIDEV\fR
+SSB input device name or index.  Default is the system default input.
+.TP
+.BR \-\-device\-out " " \fIDEV\fR
+SSB output device name or index.  Default is the system default output.
+.TP
+.BR \-\-rate " " \fIHZ\fR
+SSB sound-card sample rate.  Default \fB48000\fR.
+.TP
+.BR \-\-offset " " \fIHZ\fR
+Shift the SSB audio band up by this many Hz.  Default \fB0\fR.
+.TP
+.BR \-\-ptt " " \fInone|vox|serial|rigctld\fR
+SSB keying method.  Default \fBnone\fR.
+.TP
+.BR \-\-serial\-port " " \fIDEVICE\fR
+Serial device for \fB\-\-ptt serial\fR, for example /dev/ttyUSB0.
+.TP
+.BR \-\-ptt\-line " " \fIrts|dtr|both\fR
+Serial control line to drive.  Default \fBrts\fR.
+.TP
+.B \-\-invert
+Invert the serial PTT level for active\-low interfaces.
+.TP
+.BR \-\-rigctld " " \fIHOST:PORT\fR
+rigctld address for \fB\-\-ptt rigctld\fR.  Default \fB127.0.0.1:4532\fR.
+.TP
+.BR \-\-lead " " \fISECONDS\fR
+SSB delay after keying before audio starts.  Default \fB0.15\fR.
+.TP
+.BR \-\-tail " " \fISECONDS\fR
+SSB delay after audio ends before unkeying.  Default \fB0.10\fR.
+.TP
+.BR \-\-tx\-gain " " \fILEVEL\fR
+SSB transmit peak level, 0 to 1.  Default \fB0.5\fR.
+.TP
+.BR \-\-rx\-gain " " \fILEVEL\fR
+SSB input gain before demodulation.  Default \fB1.0\fR.
+.TP
+.BR \-\-ack\-timeout " " \fISECONDS\fR
+Minimum SSB ACK wait.  Default \fB3.0\fR.
+.TP
+.BR \-\-max\-attempts " " \fIN\fR
+SSB attempts per ARQ window before stepping down.  Default \fB8\fR.
+.TP
+.BR \-\-blocks " " \fIN\fR
+Maximum SSB blocks per ARQ window, 1 to 12.  Default \fB12\fR.
 .SH FILES
 .TP
 .I ~/.cache/halcyon/host.log
@@ -52,8 +119,17 @@ Run the service for PAT on the ports PAT expects:
 halcyon-host --mycall N0CALL --bandwidth 2300
 .RE
 .fi
+.PP
+Run a PAT-mode host over an SSB transceiver:
+.PP
+.nf
+.RS
+halcyon-host --ssb --geometry wide --ptt serial --serial-port /dev/ttyUSB0
+.RE
+.fi
 .SH "SEE ALSO"
 .BR halcyon (1),
+.BR halcyon-ssb (1),
 .BR halcyon-switch (1)
 .PP
 Setup guide: \fI/usr/share/doc/halcyon/PAT.md\fR.

@@ -34,6 +34,10 @@ REFERENCE_BW_HZ = 2742.1875
 
 FT_DATA = 0
 FT_ACK = 1
+# Header-only session-end controls: EOT announces a clean end, EOT_ACK
+# confirms that the peer saw it.
+FT_EOT = 2
+FT_EOT_ACK = 3
 
 # (name, width in bits) -- serialised MSB first
 HEADER_FIELDS: tuple[tuple[str, int], ...] = (

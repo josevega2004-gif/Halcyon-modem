@@ -16,9 +16,11 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 halcyon = "halcyon.ui:main"
 halcyon-host = "halcyon.host:main"
 halcyon-switch = "halcyon.switch:main"
+halcyon-ssb = "halcyon.ssb:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+ssb = ["sounddevice>=0.4", "pyserial>=3.5"]
 
 [tool.setuptools.packages.find]
 include = ["halcyon*"]

@@ -1,0 +1,198 @@
+.TH HALCYON-SSB 1 "November 2026" "halcyon 0.1.1" "User Commands"
+.SH NAME
+halcyon-ssb \\- sound-card SSB and PTT front end for the Halcyon modem
+.SH SYNOPSIS
+.B halcyon-ssb
+[\\fIoptions\\fR]
+.SH DESCRIPTION
+Converts Halcyon's 12 kHz complex baseband to audio for an SSB transceiver,
+keys the radio, and converts the receiver's audio back to baseband.  The modem,
+frame format and measured thresholds are unchanged; this is the RF front end
+around them.
+.PP
+The wide profile occupies 246\\-2988 Hz of audio and needs a 2.8\\-3.0 kHz
+transmit and receive passband.  Use \\fB\\-\\-geometry narrow\\fR for a 2.7 kHz
+filter, or \\fBcompact\\fR (492 Hz) and \\fBrobust\\fR (562 Hz) for a 2.4 kHz
+filter.  Both stations must use the same sideband and tune within the modem's
++/-90 Hz carrier\\-offset range.
+.PP
+With the ARQ flags it runs a selective\-repeat session with a continuous
+receiver; without them it sends one frame (or repeats it) and/or captures one
+window.  It does not provide the host\-mode service.  See
+\\fI/usr/share/doc/halcyon/SSB.md\\fR for radio settings, PTT wiring and levels.
+.SH OPTIONS
+.TP
+.B \\-\\-list\\-devices
+Print the PortAudio device list with indices for \\fB\\-\\-device\\-in\\fR and
+\\fB\\-\\-device\\-out\\fR, then exit.
+.TP
+.B \\-\\-selftest
+Round\\-trip a frame through the audio conversion with no sound card and no
+radio, and report whether it decoded.
+.TP
+.BR \\-\\-device\\-in \" \" \\fIDEV\\fR
+Input device name or index.  Default is the system default input.
+.TP
+.BR \\-\\-device\\-out \" \" \\fIDEV\\fR
+Output device name or index.  Default is the system default output.
+.TP
+.BR \\-\\-rate \" \" \\fIHZ\\fR
+Sound\\-card sample rate.  Default \\fB48000\\fR; any rate at or above 8 kHz can
+be used, and the conversion resamples it.
+.TP
+.BR \\-\\-offset \" \" \\fIHZ\\fR
+Shift the audio band up by this many Hz.  Default \\fB0\\fR, which is correct
+when the radio's passband covers the modem; the radio's tuning sets the RF
+frequency.
+.TP
+.BR \\-\\-geometry \" \" \\fIwide|narrow|robust|compact|deep|nano\\fR
+Select the modem geometry.  Default \\fBwide\\fR.  A narrower geometry is a
+different, slower ladder, not a way to squeeze the wide signal into a narrow
+filter.
+.TP
+.BR \\-\\-mcs \" \" \\fIINDEX\\fR
+Rung index in the selected geometry's ladder.  The default is rung 4, or the
+top rung when the ladder is shorter.
+.TP
+.BR \\-\\-snr \" \" \\fIDB\\fR
+Pick the fastest rung with 3 dB of margin at this channel signal\\-to\\-noise
+ratio, using the same selector as the link layer.
+.TP
+.BR \\-\\-freq \" \" \\fIHZ\\fR
+Set the rig frequency through rigctld before the first key or capture.
+.TP
+.BR \\-\\-sideband \" \" \\fIusb|lsb\\fR
+Set the rig sideband through rigctld before the first key or capture.
+.TP
+.BR \\-\\-filter \" \" \\fIHZ\\fR
+Set the rig filter/passband width through rigctld.  Without \\fB\\-\\-sideband\\fR
+the rig's current mode is kept.
+.TP
+.BR \\-\\-send \" \" \\fITEXT\\fR
+Transmit this UTF\\-8 text as one frame.
+.TP
+.BR \\-\\-file \" \" \\fIPATH\\fR
+Transmit this file's bytes as one frame.
+.TP
+.BR \\-\\-receive \" \" \\fISECONDS\\fR
+Capture for this long and decode one frame from the recording.
+.TP
+.BR \\-\\-rx\\-wav \" \" \\fIPATH\\fR
+Decode a WAV capture instead of using the sound card.  Its sample rate is read
+from the file.
+.TP
+.BR \\-\\-tx\\-wav \" \" \\fIPATH\\fR
+Write the transmit audio to a 48 kHz mono 16\\-bit WAV instead of playing it.
+.TP
+.BR \\-\\-repeat \" \" \\fIN\\fR
+Transmit the frame \\fIN\\fR times.  Default \\fB1\\fR.
+.TP
+.BR \\-\\-gap \" \" \\fISECONDS\\fR
+Delay between repeated transmissions.  Default \\fB0.5\\fR.
+.TP
+.BR \\-\\-ptt \" \" \\fInone|vox|serial|rigctld\\fR
+Keying method.  Default \\fBnone\\fR.  \\fBvox\\fR relies on the radio's VOX;
+\\fBserial\\fR drives RTS/DTR; \\fBrigctld\\fR uses an existing rigctld session.
+.TP
+.BR \\-\\-serial\\-port \" \" \\fIDEVICE\\fR
+Serial device for \\fB\\-\\-ptt serial\\fR, for example /dev/ttyUSB0.
+.TP
+.BR \\-\\-ptt\\-line \" \" \\fIrts|dtr|both\\fR
+Serial control line to drive.  Default \\fBrts\\fR.
+.TP
+.B \\-\\-invert
+Invert the serial PTT level for active\\-low interfaces.
+.TP
+.BR \\-\\-rigctld \" \" \\fIHOST:PORT\\fR
+rigctld address for \\fB\\-\\-ptt rigctld\\fR and for
+\\fB\\-\\-freq\\fR/\\fB\\-\\-sideband\\fR/\\fB\\-\\-filter\\fR.  Default
+\\fB127.0.0.1:4532\\fR.
+.TP
+.BR \\-\\-lead \" \" \\fISECONDS\\fR
+Delay after keying before audio starts.  Default \\fB0.15\\fR.
+.TP
+.BR \\-\\-tail \" \" \\fISECONDS\\fR
+Delay after audio ends before unkeying.  Default \\fB0.10\\fR.
+.TP
+.BR \\-\\-tx\\-gain \" \" \\fILEVEL\\fR
+Transmit peak level, 0 to 1.  Default \\fB0.5\\fR; reduce it if the radio's ALC
+moves.
+.TP
+.BR \\-\\-rx\\-gain \" \" \\fILEVEL\\fR
+Input gain before demodulation.  Default \\fB1.0\\fR.
+.TP
+.BR \\-\\-passband \" \" \\fILOW,HIGH\\fR
+Warn when the selected geometry's audio band falls outside this filter
+passband, in Hz.
+.TP
+.B \\-\\-verbose
+Print the decoded mode, block count, S/N and carrier offset to standard error,
+and report each transmission.
+.SH ARQ OPTIONS
+.TP
+.B \-\-arq\-send \fITEXT\fR
+Send TEXT as one acknowledged message, retransmitting blocks missing from each
+ACK bitmap.
+.TP
+.B \-\-arq\-file \fIPATH\fR
+Send this file as one acknowledged message.
+.TP
+.B \-\-arq\-receive \fISECONDS\fR
+Run the continuous receiver for up to SECONDS and print the first complete
+message.  Text is printed as UTF\-8; binary data is printed as hex.
+.TP
+.B \-\-ack\-timeout \fISECONDS\fR
+Minimum wait for an ACK.  Default \fB3.0\fR; the actual wait grows with the data
+and ACK airtime.
+.TP
+.B \-\-max\-attempts \fIN\fR
+Attempts per ARQ window before stepping down a rung.  Default \fB8\fR.
+.TP
+.B \-\-blocks \fIN\fR
+Maximum blocks per ARQ window, 1 to 12.  Default \fB12\fR.
+.SH EXAMPLES
+Check the audio chain without a radio:
+.PP
+.nf
+.RS
+halcyon-ssb --selftest
+halcyon-ssb --send "test" --tx-wav /tmp/burst.wav
+halcyon-ssb --rx-wav /tmp/burst.wav
+.RE
+.fi
+.PP
+Send and receive on a rig keyed by a serial line:
+.PP
+.nf
+.RS
+halcyon-ssb --send "cq cq de n0call" --ptt serial --serial-port /dev/ttyUSB0
+halcyon-ssb --receive 5 --device-in 1
+.RE
+.fi
+.PP
+Set frequency, sideband and filter through rigctld before transmitting:
+.PP
+.nf
+.RS
+halcyon-ssb --send "cq" --ptt rigctld --freq 14074000 --sideband usb --filter 2800
+.RE
+.fi
+.PP
+Run an acknowledged transfer and receive one complete message:
+.PP
+.nf
+.RS
+halcyon-ssb --arq-send "message" --ptt serial --serial-port /dev/ttyUSB0
+halcyon-ssb --arq-receive 30 --device-in 1
+.RE
+.fi
+.SH FILES
+.TP
+.I /usr/share/doc/halcyon/SSB.md
+Radio settings, passband table, PTT wiring, levels and limitations.
+.SH "SEE ALSO"
+.BR halcyon (1),
+.BR halcyon-host (1),
+.BR halcyon-switch (1)
+.PP
+Project documentation: \\fI/usr/share/doc/halcyon/PAT.md\\fR.

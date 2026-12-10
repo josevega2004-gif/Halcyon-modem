@@ -21,7 +21,9 @@ The limit worth stating plainly: a link this server forms runs between two
 Halcyon stations over our own OFDM/LDPC frames.  PAT and VarAC can select this
 modem and open a connection, and their bytes move through the real modem; an
 on-air session needs Halcyon at the far end, and nothing here pretends
-otherwise.
+otherwise.  With ``--ssb`` the data plane is the selective-repeat ARQ session
+from ``halcyon-ssb``, carried by a sound card; without it the host uses its
+simulated channel.
 """
 
 from __future__ import annotations
@@ -125,7 +127,8 @@ class HostProtocol:
     """
 
     def __init__(self, mycall: str = "N0CALL", bandwidth: int = 2300,
-                 sink=None, snr: float = 10.0, channel: str = "awgn"):
+                 sink=None, snr: float = 10.0, channel: str = "awgn",
+                 transport=None):
         bw = int(bandwidth)
         # A 500 Hz selection is a ceiling, not just a starting point: the host
         # may fall back to 375/234 Hz at low S/N, but a later BW2300/BW2750
@@ -134,6 +137,9 @@ class HostProtocol:
         self.state = HostState(mycall=mycall, bandwidth=self._capped(bw))
         self.snr = float(snr)
         self.channel = channel
+        # An optional byte transport (for example an SsbArq session).  When it
+        # is present the simulated channel is not used at all.
+        self.transport = transport
         self.log: deque[tuple[str, str]] = deque(maxlen=400)
         self._sink = sink
         self._modem: Modem | None = None
@@ -176,6 +182,10 @@ class HostProtocol:
         self.state.bandwidth = self._capped(value)
 
     def modem(self) -> Modem:
+        if self.transport is not None:
+            modem = getattr(self.transport, "modem", None)
+            if modem is not None:
+                return modem
         with self._lock:
             _, phy = geometry_for(self.state.bandwidth, self.snr)
             previous = self._modem.phy.profile if self._modem is not None else None
@@ -227,6 +237,46 @@ class HostProtocol:
     def linked(self) -> bool:
         with self._lock:
             return bool(self.state.linked)
+
+    # -- optional real transport ------------------------------------------
+    def start_transport(self) -> None:
+        if self.transport is not None:
+            start = getattr(self.transport, "start", None)
+            if start is not None:
+                start()
+
+    def stop_transport(self) -> None:
+        if self.transport is None:
+            return
+        close = getattr(self.transport, "close", None)
+        if close is None:
+            close = getattr(self.transport, "stop", None)
+        if close is not None:
+            try:
+                close()
+            except Exception as exc:
+                self.log.append(
+                    (time.strftime("%H:%M:%S"), f"(transport stop failed: {exc})")
+                )
+
+    def receive(self, timeout: float | None = None) -> bytes | None:
+        """Pull one message from the far end, when a real transport is in use.
+
+        A message that arrives while the host link is not connected is drawn
+        off the transport and dropped: there is no connected client to give it
+        to, and a pre-connect window belongs to a session the operator has
+        not opened.  Bring the link up before the far end sends.
+        """
+        if self.transport is None:
+            return None
+        data = self.transport.receive(timeout)
+        if not data:
+            return None
+        with self._lock:
+            if not self.state.linked:
+                return None
+            self.state.bytes_rx += len(data)
+        return bytes(data)
 
     # -- command handling --------------------------------------------------
     def handle(self, line: str) -> None:
@@ -331,14 +381,21 @@ class HostProtocol:
 
     # -- data plane --------------------------------------------------------
     def carry(self, data: bytes) -> bytes:
-        """Push bytes through the modem over the simulated channel, return what
-        the far end decoded.  This is the link the host-mode ports ride on.
+        """Push bytes through the selected link and return any local echo.
+
+        With no transport this is the simulated channel: the bytes come back
+        decoded, which makes the loopback path testable without a second
+        station.  With an SSB ARQ transport they go on the air and there is no
+        local echo; the receive pump delivers the far end's bytes to the data
+        clients.
 
         ``_air`` is held for the whole transfer so two data connections cannot
         drive the same modem at once; the state lock is taken only around the
         reads and writes of it, so commands (ABORT, VERSION) still get served
         while a burst is on the air.
         """
+        if self.transport is not None:
+            return self._carry_transport(data)
         with self._air:
             with self._lock:
                 if not self.state.linked or not data:
@@ -350,6 +407,12 @@ class HostProtocol:
             cap = chunk_bits(phy, idx) * MAX_BLOCKS // 8
             out = bytearray()
             for start in range(0, len(data), max(1, cap)):
+                with self._lock:
+                    if not self.state.linked:
+                        # ABORT/DISCONNECT arrived while a chunk was on the air:
+                        # stop at the next chunk boundary rather than send the
+                        # rest of a transfer the operator just cancelled.
+                        break
                 chunk = data[start : start + cap]
                 tx, _ = modem.build(chunk, idx, seq=0)
                 ch = make_channel(
@@ -370,6 +433,33 @@ class HostProtocol:
                 self.emit("PTT OFF")
                 self.emit("BUFFER 0")
             return bytes(out)
+
+    def _carry_transport(self, data: bytes) -> bytes:
+        """Send one host burst over the real transport, without echoing it."""
+        with self._air:
+            with self._lock:
+                if not self.state.linked or not data:
+                    return b""
+            self.emit("PTT ON")
+            stats = None
+            try:
+                stats = self.transport.send(bytes(data))
+            except Exception as exc:  # a dead radio or sound card
+                self.log.append(
+                    (time.strftime("%H:%M:%S"), f"(transport send failed: {exc})")
+                )
+            finally:
+                self.emit("PTT OFF")
+                self.emit("BUFFER 0")
+            if stats is not None:
+                with self._lock:
+                    self.state.bytes_tx += int(getattr(stats, "bytes_sent", 0))
+                if not getattr(stats, "complete", True):
+                    detail = getattr(stats, "error", "") or "no acknowledgement"
+                    self.log.append(
+                        (time.strftime("%H:%M:%S"), f"(transport send incomplete: {detail})")
+                    )
+        return b""
 
     def status(self) -> dict:
         with self._lock:
@@ -402,29 +492,48 @@ class HostProtocol:
         # and its occupied width are what the modem will actually put on the air
         # at the current S/N.  Computing the geometry here is pure, so status
         # never builds a modem or writes a transition line as a side effect.
-        profile, phy = geometry_for(self.state.bandwidth, self.snr)
-        idx = pick_mcs(phy, self.snr)
-        table = table_for(phy)
-        mode = table[idx]
-        # Margin over the rung's measured in-band threshold.  Rate control asks
-        # for 3 dB, so this is normally >= 3 and falls only at a ladder's floor.
-        margin = in_band_snr(self.snr, phy) - mode.snr_channel
-        nxt, nxt_snr = self._next_rung(phy, idx)
+        if self.transport is not None:
+            phy = self.modem().phy
+            profile = phy.profile
+            table = table_for(phy)
+            raw = getattr(
+                self.transport, "current_mcs", getattr(self.transport, "mcs", 4)
+            )
+            try:
+                idx = int(raw)
+            except (TypeError, ValueError):
+                idx = 0
+            idx = max(0, min(idx, len(table) - 1))
+            mode = table[idx]
+            margin = None
+            nxt = nxt_snr = None
+            low_s = None
+        else:
+            profile, phy = geometry_for(self.state.bandwidth, self.snr)
+            idx = pick_mcs(phy, self.snr)
+            table = table_for(phy)
+            mode = table[idx]
+            # Margin over the rung's measured in-band threshold.  Rate control asks
+            # for 3 dB, so this is normally >= 3 and falls only at a ladder's floor.
+            margin = in_band_snr(self.snr, phy) - mode.snr_channel
+            nxt, nxt_snr = self._next_rung(phy, idx)
+            low_s = (
+                round(time.monotonic() - self._low_margin_since, 1)
+                if self._low_margin_warned and self._low_margin_since is not None
+                else None
+            )
         return {
             "mycall": self.state.mycall,
             "aliases": list(self.state.aliases),
+            "transport": "ssb" if self.transport is not None else "simulated",
             "bandwidth": self.state.bandwidth,
             "profile": profile,
             "occupied_hz": round(float(phy.bandwidth_hz), 1),
             "mcs": idx,
             "mcs_label": mode.label,
-            "mcs_margin_db": round(float(margin), 1),
-            "mcs_margin_low": margin < MCS_MARGIN_DB,
-            "mcs_margin_low_s": (
-                round(time.monotonic() - self._low_margin_since, 1)
-                if self._low_margin_warned and self._low_margin_since is not None
-                else None
-            ),
+            "mcs_margin_db": None if margin is None else round(float(margin), 1),
+            "mcs_margin_low": margin is not None and margin < MCS_MARGIN_DB,
+            "mcs_margin_low_s": low_s,
             "next_mcs": nxt,
             "next_mcs_label": table[nxt].label if nxt is not None else None,
             "next_mcs_snr_db": round(nxt_snr, 1) if nxt_snr is not None else None,
@@ -470,6 +579,9 @@ class HostServer:
         self._client_lock = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        # Bytes heard from the far end before a data client attaches are held
+        # for the next one, within the same bound as unlinked client writes.
+        self._rx_buffer = bytearray()
         self.error = ""
 
     # -- lifecycle ---------------------------------------------------------
@@ -478,11 +590,16 @@ class HostServer:
         self._cmd_sock = self._listen(self.cmd_port)
         try:
             self._data_sock = self._listen(self.data_port)
-        except OSError:
-            # Leave no closed socket behind: ``running`` keys off this attribute,
-            # and a server that failed to start must not claim to be up.
-            self._cmd_sock.close()
-            self._cmd_sock = None
+            if self.protocol.transport is not None:
+                self.protocol.start_transport()
+        except Exception:
+            # Leave no closed socket behind, and release a PTT line or capture
+            # stream that the transport opened before the failure.
+            self.protocol.stop_transport()
+            for sock in (self._cmd_sock, self._data_sock):
+                if sock is not None:
+                    sock.close()
+            self._cmd_sock = self._data_sock = None
             raise
         self.cmd_port = self._cmd_sock.getsockname()[1]
         self.data_port = self._data_sock.getsockname()[1]
@@ -491,6 +608,12 @@ class HostServer:
             threading.Thread(target=self._accept_data, name="host-data", daemon=True),
             threading.Thread(target=self._heartbeat, name="host-beat", daemon=True),
         ]
+        if self.protocol.transport is not None:
+            self._threads.append(
+                threading.Thread(
+                    target=self._receive_transport, name="host-ssb-rx", daemon=True
+                )
+            )
         for t in self._threads:
             t.start()
         return self
@@ -523,6 +646,8 @@ class HostServer:
         for t in self._threads:
             t.join(timeout=0.5)
         self._threads = []
+        self._rx_buffer.clear()
+        self.protocol.stop_transport()
 
     @property
     def running(self) -> bool:
@@ -587,6 +712,13 @@ class HostServer:
                 continue
             with self._client_lock:
                 self._data_conns.append(conn)
+                pending = bytes(self._rx_buffer)
+                self._rx_buffer.clear()
+            if pending:
+                try:
+                    conn.sendall(pending)
+                except OSError:
+                    pass
             threading.Thread(target=self._serve_data, args=(conn,), daemon=True).start()
 
     def _serve_data(self, conn: socket.socket) -> None:
@@ -637,6 +769,43 @@ class HostServer:
             if conn in self._data_conns:
                 self._data_conns.remove(conn)
 
+    def _broadcast_data(self, data: bytes) -> None:
+        """Deliver bytes heard on the air to every attached data client."""
+        with self._client_lock:
+            conns = list(self._data_conns)
+            if not conns:
+                if len(self._rx_buffer) + len(data) <= MAX_BUFFERED:
+                    self._rx_buffer.extend(data)
+                return
+        dead: list[socket.socket] = []
+        for conn in conns:
+            try:
+                conn.sendall(data)
+            except OSError:
+                dead.append(conn)
+        if dead:
+            with self._client_lock:
+                for conn in dead:
+                    if conn in self._data_conns:
+                        self._data_conns.remove(conn)
+            for conn in dead:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _receive_transport(self) -> None:
+        """Pump far-end messages from the real transport to data clients."""
+        while not self._stop.is_set():
+            try:
+                data = self.protocol.receive(0.2)
+            except Exception as exc:
+                if not self._stop.is_set():
+                    self.error = f"SSB receive failed: {exc}"
+                break
+            if data:
+                self._broadcast_data(data)
+
     def _heartbeat(self) -> None:
         # Waiting on the stop event rather than sleeping lets ``stop`` join this
         # thread instead of timing out on it.
@@ -657,12 +826,58 @@ class HostServer:
         }
 
 
+def _make_ssb_transport(args):
+    """Build the ARQ transport from the host's SSB options."""
+    from .ssb import (
+        SsbConfig,
+        SsbFrontEnd,
+        geometry_phy,
+        make_ptt,
+        parse_device,
+    )
+    from .ssb_link import SsbArq
+
+    name = args.geometry or ("compact" if int(args.bandwidth) <= 500 else "wide")
+    phy = geometry_phy(name)
+    cfg = SsbConfig(
+        rate=args.rate,
+        offset_hz=args.offset,
+        lead_s=args.lead,
+        tail_s=args.tail,
+        tx_gain=args.tx_gain,
+        rx_gain=args.rx_gain,
+        in_device=parse_device(args.device_in),
+        out_device=parse_device(args.device_out),
+    )
+    ptt = make_ptt(
+        args.ptt,
+        serial_port=args.serial_port,
+        ptt_line=args.ptt_line,
+        invert=args.invert,
+        rigctld=args.rigctld,
+    )
+    front = SsbFrontEnd(cfg, ptt=ptt, modem=Modem(phy))
+    start_mcs = args.mcs
+    if start_mcs is None:
+        start_mcs = min(4, len(table_for(phy)) - 1)
+    return SsbArq(
+        front,
+        phy=phy,
+        mcs=start_mcs,
+        max_blocks=args.blocks,
+        ack_timeout=args.ack_timeout,
+        max_attempts=args.max_attempts,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the host-mode service in the foreground.
 
     PAT and other host-mode clients dial 8300/8301 on the loopback interface;
     this is the process that has to be listening there.
     """
+    from .ssb import GEOMETRIES
+
     ap = argparse.ArgumentParser(
         prog="halcyon-host",
         description="Halcyon host-mode modem service (two loopback TCP ports)",
@@ -684,10 +899,47 @@ def main(argv: list[str] | None = None) -> int:
         "--no-echo", action="store_true",
         help="do not return decoded data to the client that wrote it",
     )
+    ap.add_argument(
+        "--ssb", action="store_true",
+        help="carry host data over the sound-card SSB front end instead of the simulated channel",
+    )
+    ap.add_argument(
+        "--geometry", choices=sorted(GEOMETRIES),
+        help="SSB geometry; default follows --bandwidth (compact for 500)",
+    )
+    ap.add_argument("--mcs", type=int, help="starting rung for SSB (default 4 or the top rung)")
+    ap.add_argument("--device-in", metavar="DEV", help="SSB input device name or index")
+    ap.add_argument("--device-out", metavar="DEV", help="SSB output device name or index")
+    ap.add_argument("--rate", type=int, default=48000, help="SSB sound-card rate")
+    ap.add_argument("--offset", type=float, default=0.0, help="SSB audio band offset in Hz")
+    ap.add_argument(
+        "--ptt", choices=("none", "vox", "serial", "rigctld"), default="none",
+        help="SSB keying method",
+    )
+    ap.add_argument("--serial-port", help="serial device for --ptt serial")
+    ap.add_argument("--ptt-line", choices=("rts", "dtr", "both"), default="rts")
+    ap.add_argument("--invert", action="store_true", help="invert the serial PTT level")
+    ap.add_argument("--rigctld", default="127.0.0.1:4532", metavar="HOST:PORT")
+    ap.add_argument("--lead", type=float, default=0.15, help="SSB seconds after keying before audio")
+    ap.add_argument("--tail", type=float, default=0.10, help="SSB seconds after audio before unkeying")
+    ap.add_argument("--tx-gain", type=float, default=0.5, help="SSB TX peak level, 0..1")
+    ap.add_argument("--rx-gain", type=float, default=1.0, help="SSB input gain")
+    ap.add_argument("--ack-timeout", type=float, default=3.0, help="minimum SSB ACK wait")
+    ap.add_argument("--max-attempts", type=int, default=8, help="SSB attempts per window")
+    ap.add_argument("--blocks", type=int, default=MAX_BLOCKS, help="SSB blocks per window (max 12)")
     args = ap.parse_args(argv)
 
+    transport = None
+    if args.ssb:
+        try:
+            transport = _make_ssb_transport(args)
+        except Exception as exc:
+            print(f"halcyon-host: {exc}", file=sys.stderr)
+            return 2
+
     protocol = HostProtocol(
-        mycall=args.mycall, bandwidth=args.bandwidth, snr=args.snr, channel=args.channel
+        mycall=args.mycall, bandwidth=args.bandwidth, snr=args.snr, channel=args.channel,
+        transport=transport,
     )
     try:
         server = HostServer(
@@ -704,6 +956,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    except Exception as exc:
+        if transport is None:
+            # Without --ssb this is an ordinary startup bug; keep the traceback.
+            raise
+        print(f"halcyon-host: cannot start the SSB transport: {exc}", file=sys.stderr)
+        return 1
 
     stop = threading.Event()
 
@@ -712,10 +970,15 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
+    if transport is not None:
+        phy = transport.modem.phy
+        link = f"SSB {phy.profile}, MCS {transport.current_mcs}"
+    else:
+        link = f"S/N {args.snr:g} dB"
     print(
         f"{VERSION} on {args.host}, commands :{server.cmd_port}, "
         f"data :{server.data_port}; {protocol.state.mycall}, "
-        f"{protocol.state.bandwidth} Hz, S/N {args.snr:g} dB (Ctrl-C to stop)",
+        f"{protocol.state.bandwidth} Hz, {link} (Ctrl-C to stop)",
         flush=True,
     )
     try:

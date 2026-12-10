@@ -353,6 +353,41 @@ def test_abort_and_disconnect_both_unlink():
         assert ev == ["DISCONNECTED"]
 
 
+def test_abort_stops_a_transfer_at_the_next_chunk():
+    """ABORT must take the rest of a multi-chunk burst off the air, not let it
+    play out to the end of the message."""
+    from halcyon.frame import MAX_BLOCKS, chunk_bits
+
+    p, _ = make(snr=25.0)
+    p.handle("MYCALL K1ABC")
+    p.handle("CONNECT K1ABC W7ABC")
+    p.handle("BW2750")
+
+    real = p.modem()
+    idx = pick_mcs(real.phy, p.snr)
+    cap = chunk_bits(real.phy, idx) * MAX_BLOCKS // 8
+    calls: list[int] = []
+
+    class AbortAfterFirst:
+        phy = real.phy
+
+        def build(self, *args, **kwargs):
+            return real.build(*args, **kwargs)
+
+        def receive(self, *args, **kwargs):
+            calls.append(1)
+            res = real.receive(*args, **kwargs)
+            p.handle("ABORT")  # the operator cancels while the burst is on air
+            return res
+
+    p.modem = lambda: AbortAfterFirst()
+    p.carry(b"x" * (cap + 1))  # two chunks
+
+    assert len(calls) == 1, "the second chunk must not reach the air"
+    assert p.state.bytes_tx == cap
+    assert not p.state.linked
+
+
 def test_unknown_commands_are_ignored_without_events():
     p, ev = make()
     p.handle("SOMETHINGNEW 1 2 3")
