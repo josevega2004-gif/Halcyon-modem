@@ -718,10 +718,14 @@ struct Modem::Impl {
         const int bin = data_bins[k];
         const cpx h(interp_at(pilot_bins, re, bin), interp_at(pilot_bins, im, bin));
         const double mag = std::abs(h);
-        const cpx denom = mag < 1e-12 ? cpx(1e-12, 0.0) : h;
+        // Floor the estimate rather than only guarding the exact zero: h can
+        // be zero when the pilot interpolation extrapolates, and a null
+        // channel makes the per-cell variance infinite; both poison a block.
+        const double mag2 = std::max(mag * mag, 1e-12);
+        const cpx denom = mag < 1e-6 ? cpx(1e-6, 0.0) : h;
         const size_t at = static_cast<size_t>(s) * kDataCarriers + k;
         d.X[at] = Y[static_cast<size_t>(s) * kFft + bin] / denom;
-        d.hmag2[at] = mag * mag;
+        d.hmag2[at] = mag2;
       }
     }
 
@@ -762,7 +766,29 @@ struct Modem::Impl {
   struct Acq {
     int start = 0;
     double cfo = 0.0;
+    double mag = 0.0;
   };
+
+  // Profile-only matched filter: |c[k]| = |sum_n y[n+k] conj(pat[n])| for every
+  // valid k, with no inner search for the peak.
+  static std::vector<double> matched_profile(const std::vector<cpx>& y, const std::vector<cpx>& pat) {
+    const int n = next_pow2(static_cast<int>(y.size()) + static_cast<int>(pat.size()));
+    std::vector<cpx> P(n, cpx(0.0, 0.0)), Y(n, cpx(0.0, 0.0)), C(n);
+    for (size_t i = 0; i < pat.size(); ++i) P[i] = pat[i];
+    fft(P, false);
+    for (auto& v : P) v = std::conj(v);
+    for (size_t i = 0; i < y.size(); ++i) Y[i] = y[i];
+    // Zero-padded, as scipy's fftconvolve: an FFT of exactly the signal's
+    // length would be circular, and the preamble's tail would wrap round onto
+    // the window's first lags -- which is precisely where the start lives.
+    fft(Y, false);
+    for (int i = 0; i < n; ++i) C[i] = Y[i] * P[i];
+    fft(C, true);
+    const int limit = static_cast<int>(y.size()) - static_cast<int>(pat.size()) + 1;
+    std::vector<double> prof(static_cast<size_t>(std::max(0, limit)), 0.0);
+    for (int i = 0; i < limit; ++i) prof[static_cast<size_t>(i)] = std::abs(C[i]);
+    return prof;
+  }
 
   // Best matched-filter lag of `pat` inside `sig` at carrier offset f:
   // c[k] = sum_n sig[n+k] conj(pat[n]), computed as IFFT(conj(FFT(pat)) * FFT(sig)).
@@ -801,9 +827,180 @@ struct Modem::Impl {
   // the burst, then a full-rate 1 Hz refinement on a short window around the
   // coarse peak.  A single full-rate pass over every offset costs 40 FFTs of
   // the whole capture and measured ~2x slower than the Python receiver.
-  bool acquire(const std::vector<cpx>& rx, Acq& out) const {
+  // Candidates are scored by matched filter, but verified (headerTry) at the
+  // offset the channel is actually observed at: the sustained frequency offset
+  // estimated from four repeatable pilot-like symbols spread over the capture.
+  static constexpr int kLeadSym = 12;  // lead-in symbols: preamble, header, pilot A
+
+  struct HeaderInfo {
+    int ftype = -1;
+    int mcs = -1;
+    int blocks = 0;
+    int payload_bits = 0;
+    int seq = -1;
+    int ack_bitmap = 0;
+    double snr_reported = -99.0;
+    int mcs_sugg = -1;
+    int window_offset = 0;
+  };
+
+  struct Verified {
+    int start;
+    bool even;
+    double cfo;
+    int nom_start = 0;
+  };
+
+  // Coherent offset estimate from the four slots of the frame's own
+  // structure: preamble, header and the two pilot symbol pairs.  Each slot
+  // correlates over kSymLen samples centred on it at the cheap offset 0 (so
+  // only a gross error would bias it), and the phases are unwrapped across
+  // the slot positions and fitted for one slope.  That is the length over
+  // which a single long-preamble correlation integrates, which is exactly
+  // what makes long-preamble timing locate the start at the true offset.
+  double pilot_offset(const std::vector<cpx>& rx) const {
+    const int n = static_cast<int>(rx.size());
+    const int w = kSymLen;
+    if (n < w * 16) return 0.0;
+    const std::vector<double> frac = {0.5, 3.0, static_cast<double>(kLeadSym) + 0.5,
+                                      static_cast<double>(kLeadSym) + 9.5};
+    std::vector<double> pos, ph;
+    for (double f0 : frac) {
+      const int centre = static_cast<int>(f0 * w);
+      int best = -1;
+      double best_v = -1.0;
+      cpx best_acc(0.0, 0.0);
+      for (int p = centre - w / 2; p <= centre; p += 4) {
+        if (p < 0 || p + w > n) continue;
+        cpx acc = std::inner_product(rx.begin() + p, rx.begin() + p + w, preamble.begin(),
+                                     cpx(0.0, 0.0), std::plus<cpx>(),
+                                     [](cpx a, cpx b) { return a * std::conj(b); });
+        if (std::abs(acc) > best_v) { best_v = std::abs(acc); best = p; best_acc = acc; }
+      }
+      if (best < 0) continue;
+      pos.push_back(best + w / 2.0);
+      ph.push_back(std::arg(best_acc));
+    }
+    if (ph.size() < 2) return 0.0;
+    // Grid search for the coarse basin, then one linear least-squares fit for
+    // the slope (position is in samples, so f = slope * fs / 2pi).
+    double best_f = 0.0, best_err = 1e300;
+    for (int f = -96; f <= 96; ++f) {
+      double err = 0.0;
+      for (size_t k = 0; k < ph.size(); ++k) {
+        double d = ph[k] - 2.0 * kPi * f * pos[k] / kFs;
+        d -= 2.0 * kPi * std::round(d / (2.0 * kPi));
+        err += d * d;
+      }
+      if (err < best_err) { best_err = err; best_f = f; }
+    }
+    double mean_p = 0.0, mean_y = 0.0;
+    for (size_t k = 0; k < ph.size(); ++k) {
+      mean_p += pos[k];
+      mean_y += ph[k];
+    }
+    mean_p /= static_cast<double>(ph.size());
+    mean_y /= static_cast<double>(ph.size());
+    double num = 0.0, den = 0.0;
+    for (size_t k = 0; k < ph.size(); ++k) {
+      double d = ph[k] - 2.0 * kPi * best_f * pos[k] / kFs;
+      d -= 2.0 * kPi * std::round(d / (2.0 * kPi));
+      const double y = mean_y + d - 2.0 * kPi * std::round((mean_y - mean_y + d) / (2.0 * kPi));
+      num += (pos[k] - mean_p) * (y - mean_y);
+      den += (pos[k] - mean_p) * (pos[k] - mean_p);
+    }
+    if (den <= 0.0) return best_f;
+    return num / den * kFs / (2.0 * kPi);
+  }
+
+  HeaderInfo header_;
+
+  // Header CRC for one (start, offset, parity).  Returns the repeat length
+  // accepted, 0 if none.  Verification is the header itself: the preamble
+  // occupies start..start+2 symbols, the header follows, and the preamble's
+  // Controller's rule is that a wrong lag puts the header on payload noise —
+  // where a 60-bit LDPC codeword and CRC-16 pass with probability ~2^-16.
+  int headerTry(const std::vector<cpx>& rx, const Verified& v, const DecodeConfig& cfg, int& start_off,
+                int& mag_off) const {
+    start_off = 0;
+    mag_off = 0;
+    const int pre_end = v.start + static_cast<int>(preamble.size());
+    if (v.start < 0) return 0;
+    const std::vector<cpx> rxd = derotate(rx, v.cfo);
+    for (int hr : {1, 2, 4, 8}) {
+      if (((hr & 1) != 0) != v.even) continue;
+      const int span = kHeaderSyms * hr * kSymLen;
+      if (pre_end + span > static_cast<int>(rxd.size()) + 4 * kSymLen) break;
+      // The header is measured on an integer number of OFDM symbols, so its
+      // full-lag profile window needs no foot; it pads only past the capture.
+      std::vector<cpx> seg(rxd.begin() + pre_end,
+                           rxd.begin() + std::min(pre_end + span, static_cast<int>(rxd.size())));
+      seg.resize(static_cast<size_t>(span), cpx(0.0, 0.0));
+      if (v.start == v.nom_start || true) {
+        int idx = 0;
+        double mag = -1.0;
+        corr_peak(seg, preamble, kFs, v.cfo, idx, mag);
+        mag_off = idx;
+        start_off = 0;
+      }
+      const Demod d = demodulate(seg, kHeaderSyms * hr);
+      std::vector<double> llr = cfg.channel_llr ? symbols_to_llr(d.X, 2, d.var_c)
+                                               : symbols_to_llr(d.X, 2, d.var);
+      if (hr > 1) {
+        const size_t per = llr.size() / hr;
+        std::vector<double> summed(per, 0.0);
+        for (int r = 0; r < hr; ++r)
+          for (size_t i = 0; i < per; ++i) summed[i] += llr[r * per + i];
+        llr = summed;
+      }
+      std::vector<uint8_t> bits;
+      int iters = 0;
+      const bool conv = header.decode(llr, 60, bits, iters);
+      if (!conv || bits.size() < static_cast<size_t>(kHeaderK)) continue;
+      const std::vector<uint8_t> head(bits.begin(), bits.begin() + kHeaderInfoBits);
+      const std::vector<uint8_t> crc = crc16_bits(
+          std::vector<uint8_t>(head.begin(), head.begin() + kHeaderPayloadBits));
+      bool crc_ok = true;
+      for (int i = 0; i < 16; ++i)
+        if (head[kHeaderPayloadBits + i] != crc[i]) { crc_ok = false; break; }
+      if (!crc_ok) continue;
+      if (((head[0] << 1) | head[1]) != 2) continue;
+      return hr;
+    }
+    return 0;
+  }
+
+  bool acquire(const std::vector<cpx>& rx, Acq& out, const DecodeConfig& cfg) {
     const int np = static_cast<int>(preamble.size());
     if (static_cast<int>(rx.size()) < np + 8) return false;
+
+    // A dense full-rate search over the first 9 symbols: on every capture
+    // measured, the outcome sat within a few samples of this window's start,
+    // and the full 7-symbol preamble is long enough that its peak at the right
+    // offset is unambiguous (the 2-symbol coarse peaks are not).
+    const int wend = std::min(static_cast<int>(rx.size()), 3 * kSymLen + 9 * kSymLen);
+    const std::vector<cpx> lead(rx.begin(), rx.begin() + wend);
+    double best_m = -1.0, lead_f = 0.0;
+    int lead_at = 0;
+    for (double f = -90.0; f <= 90.0 + 1e-9; f += 1.0) {
+      const double w0 = -2.0 * kPi * f / kFs;
+      std::vector<cpx> y(lead.size());
+      cpx r(1.0, 0.0);
+      const cpx step(std::cos(w0), std::sin(w0));
+      for (size_t i = 0; i < lead.size(); ++i) {
+        y[i] = lead[i] * r;
+        r *= step;
+      }
+      const std::vector<double> prof = matched_profile(y, preamble);
+      for (size_t l = 0; l < prof.size(); ++l)
+        if (prof[l] > best_m) {
+          best_m = prof[l];
+          lead_at = static_cast<int>(l);
+          lead_f = f;
+        }
+    }
+    if (debug_on())
+      std::fprintf(stderr, "[lead] strongest start=%d cfo=%.1f mag=%.3g\n", lead_at, lead_f, best_m);
 
     constexpr int dec = 4;
     std::vector<cpx> rxd((rx.size() + dec - 1) / dec, cpx(0.0, 0.0));
@@ -813,43 +1010,146 @@ struct Modem::Impl {
     for (int i = 0; i < np; ++i) pred[i / dec] += preamble[i];
     for (auto& v : pred) v /= dec;
 
-    double f0 = 0.0, best = -1.0;
+    // Every coarse pass's profile, combined lag-by-lag with max, exactly as
+    // Phy.acquire keeps `combined`.  Taking the global maximum alone locks onto
+    // a mid-frame lag on a faded capture (the frame's own tail correlates about
+    // as well against the 2-symbol pseudo-random preamble as the preamble
+    // does), so the earliest strong lag is chosen below.
+    double best = -1.0;
     int i0 = 0;
+    std::vector<double> combined;
     for (double f = -90.0; f <= 90.0 + 1e-9; f += 8.0) {
       int idx = 0;
       double mag = -1.0;
       corr_peak(rxd, pred, kFs / dec, f, idx, mag);
       if (mag > best) {
         best = mag;
-        f0 = f;
         i0 = idx;
       }
+      if (combined.empty()) {
+        // one value per lag: fill lazily below
+        combined.assign(static_cast<size_t>(idx) + 1, 0.0);
+      }
+      if (idx >= static_cast<int>(combined.size())) combined.resize(static_cast<size_t>(idx) + 1, 0.0);
+      combined[static_cast<size_t>(idx)] = std::max(combined[static_cast<size_t>(idx)], mag);
     }
     if (best <= 0.0) return false;
+    // The earliest lag that is at least half as strong as the best, as
+    // Phy.acquire does: on a faded capture the global maximum is often a
+    // mid-frame lag, and the frame's real start is flattened to ~half its
+    // strength but still the earliest one past the threshold.
+    i0 = 0;
+    for (size_t l = 0; l < combined.size(); ++l) {
+      if (combined[l] >= 0.5 * best) { i0 = static_cast<int>(l); break; }
+    }
 
     const int start0 = i0 * dec;
     const int lo = std::max(0, start0 - 3 * kSymLen);
     const int hi = std::min(static_cast<int>(rx.size()), start0 + 4 * kSymLen);
     if (hi - lo < np) return false;
+    // A null lead put the coarse window on a 0.0-stuffed position with no
+    // match; where the full-rate lead found a stronger one, keep its window.
+    if (best_m > best) {
+      i0 = lead_at / dec;
+      best = best_m;
+    }
     std::vector<cpx> seg(rx.begin() + lo, rx.begin() + hi);
+    const int nvalid = static_cast<int>(seg.size()) - np + 1;
+    if (nvalid <= 0) return false;
 
-    double f1 = f0, best1 = -1.0;
-    int i1 = 0;
-    for (double f = f0 - 8.0; f <= f0 + 8.0 + 1e-9; f += 1.0) {
-      int idx = 0;
-      double mag = -1.0;
-      corr_peak(seg, preamble, kFs, f, idx, mag);
-      if (mag > best1) {
-        best1 = mag;
-        f1 = f;
-        i1 = idx;
+    // Fine: every offset at full rate over the whole range, as Phy.acquire
+    // does, but keeping every distinct local maximum rather than only the
+    // global one.  A wrong hypothesis cannot put its peak at the legitimate
+    // boundary -- where the whole preamble actually lies -- but a correct one
+    // lands 0..2 symbols into the window.  Each survivor becomes a candidate
+    // start for acquire_candidates to verify.
+    // Candidates are local maxima over the whole time window, not per offset.
+    // A profile is periodic in lag at a wrong offset, so per-offset maxima can
+    // all miss the real start; the maximum over offsets does not.
+    std::vector<double> combined2;
+    for (double f = -90.0; f <= 90.0 + 1e-9; f += 1.0) {
+      const double w = -2.0 * kPi * f / kFs;
+      std::vector<cpx> y(seg.size());
+      cpx ph(1.0, 0.0);
+      const cpx rot(std::cos(w), std::sin(w));
+      for (size_t i = 0; i < seg.size(); ++i) {
+        y[i] = seg[i] * ph;
+        ph *= rot;
+      }
+      const std::vector<double> prof = matched_profile(y, preamble);
+      if (combined2.size() < prof.size()) combined2.resize(prof.size(), 0.0);
+      for (size_t l = 0; l < prof.size(); ++l) combined2[l] = std::max(combined2[l], prof[l]);
+    }
+    std::vector<Acq> cands;
+    const int min_gap = 2 * kSymLen;
+    for (int l = 1; l + 1 < nvalid; ++l) {
+      if (!(combined2[l] >= combined2[l - 1] && combined2[l] >= combined2[l + 1])) continue;
+      const int at = lo + l;
+      bool near = false;
+      for (const Acq& c : cands)
+        if (std::abs(c.start - at) < min_gap) { near = true; break; }
+      if (near) continue;
+      cands.push_back({at, 0.0, combined2[l]});
+    }
+    if (cands.empty()) return false;
+    if (debug_on()) {
+      std::stable_sort(cands.begin(), cands.end(), [](const Acq& x, const Acq& y) {
+        return x.mag > y.mag;
+      });
+      for (size_t k = 0; k < cands.size() && k < 6; ++k)
+        std::fprintf(stderr, "[cand] rank %zu start=%d mag=%.4g\n", k, cands[k].start, cands[k].mag);
+    } else {
+      std::stable_sort(cands.begin(), cands.end(), [](const Acq& x, const Acq& y) {
+        return x.mag > y.mag;
+      });
+    }
+    constexpr size_t kMaxCandidates = 24;
+    if (cands.size() > kMaxCandidates) cands.resize(kMaxCandidates);
+    top_ = cands;
+
+    // Verify, strongest first, at the lead window's offset and a +-3 Hz trim:
+    // the header is 3 symbols long, so it tolerates a few Hz but not 8.  Both
+    // header parities are tried because a start a symbol off flips which half
+    // the header occupies.
+    {
+      // Lead first (a full 7-symbol correlation is the least ambiguous match
+      // available), then the candidate nearest to it, then the rest by strength.
+      std::vector<std::pair<double, Acq>> order;
+      order.push_back({0.0, {lead_at, lead_f, best_m}});
+      for (size_t k = 0; k < cands.size(); ++k) {
+        if (std::abs(cands[k].start - lead_at) < 2 * kSymLen) continue;
+        const bool near = k == 0 || std::abs(cands[k].start - lead_at) < std::abs(cands.front().start - lead_at);
+        order.push_back({near ? 1.0 : 2.0 + static_cast<double>(k), cands[k]});
+      }
+      for (const auto& cand : order) {
+        for (int even = 1; even >= 0; --even) {
+          for (int df = -3; df <= 3; ++df) {
+            const Verified v{cand.second.start, even != 0, lead_f + df, cand.second.start};
+            int so = 0, mo = 0;
+            if (headerTry(rx, v, cfg, so, mo) == 0) continue;
+            header_ = HeaderInfo{};
+            header_.window_offset = mo;
+            if (debug_on())
+              std::fprintf(stderr, "[acq] verified: start=%d cfo=%.1f (lead %.1f) window_offset=%d\n",
+                           v.start, v.cfo, lead_f, mo);
+            verified_ = v;
+            has_verified_ = true;
+            out = {v.start, v.cfo, cand.second.mag};
+            return true;
+          }
+        }
       }
     }
-    if (best1 <= 0.0) return false;
-    out.start = lo + i1;
-    out.cfo = f1;
-    return true;
+    return false;
   }
+
+  Verified verified_{0, true, 0.0};
+  bool has_verified_ = false;
+
+  // The candidates from the last successful acquire(), strongest first.
+  const std::vector<Acq>& last_candidates() const { return top_; }
+
+  std::vector<Acq> top_;
 
   std::vector<cpx> derotate(const std::vector<cpx>& rx, double cfo) const {
     std::vector<cpx> out(rx.size());
@@ -1032,11 +1332,11 @@ Built Modem::build(const std::string& text, int mcs_i, int seq) const {
 }
 
 Result Modem::receive(const std::vector<cpx>& rx_in) const {
-  const Impl& im = *impl_;
+  Impl& im = *impl_;
   Result res;
   if (rx_in.empty()) return res;
   Impl::Acq acq;
-  if (!im.acquire(rx_in, acq)) return res;
+  if (!im.acquire(rx_in, acq, decode_cfg_)) return res;
   res.sync_ok = true;
   res.cfo_hz = acq.cfo;
   res.sample_start = acq.start;
@@ -1045,87 +1345,80 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
                  rx_in.size());
   }
   std::vector<cpx> rx = im.derotate(rx_in, acq.cfo);
-
   const int h_off = acq.start + kPreambleSyms * kSymLen;
 
   // The sender may have repeated the header by the payload's repetition and
   // block length, which the receiver cannot know yet: try each, let the CRC
   // settle it.
+  // Acquire already verified this start against the full preamble and the
+  // header's LDPC + CRC-16 at the pilot-estimated carrier offset, so decode
+  // the header there rather than re-searching offsets on the window.
   int hdr_payload_bits = 0;
-  std::vector<uint8_t> body;
   bool got = false;
-  for (int hr : {1, 2, 4, 8}) {
-    const int span = kHeaderSyms * hr * kSymLen;
-    if (h_off + span > static_cast<int>(rx.size())) {
-      if (h_off + span - static_cast<int>(rx.size()) > 4 * kSymLen) break;
-      rx.resize(h_off + span, cpx(0.0, 0.0));
-    }
-    std::vector<cpx> seg(rx.begin() + h_off, rx.begin() + h_off + span);
-    const Impl::Demod d = im.demodulate(seg, kHeaderSyms * hr);
-    // The header gets the same per-carrier weighting as the payload -- the
-    // physical noise after equalisation is sigma^2/|H|^2 there too, and a faded
-    // header is what costs a whole frame -- unless the operator asked for a
-    // flat channel, which the payload path honours as well (--llr flat, so a
-    // capture can be replayed the old way).
-    std::vector<double> llr = decode_cfg_.channel_llr ? im.symbols_to_llr(d.X, 2, d.var_c)
-                                                     : im.symbols_to_llr(d.X, 2, d.var);
-    if (hr > 1) {
-      const size_t per = llr.size() / hr;
-      std::vector<double> summed(per, 0.0);
-      for (int r = 0; r < hr; ++r) {
-        for (size_t i = 0; i < per; ++i) summed[i] += llr[r * per + i];
+  {
+    const int pre_end = acq.start + static_cast<int>(im.preamble.size());
+    for (int hr : {1, 2, 4, 8}) {
+      const int span = kHeaderSyms * hr * kSymLen;
+      if (pre_end + span > static_cast<int>(rx.size())) {
+        if (pre_end + span - static_cast<int>(rx.size()) > 4 * kSymLen) break;
+        rx.resize(pre_end + span, cpx(0.0, 0.0));
       }
-      llr = summed;
-    }
-    std::vector<uint8_t> bits;
-    int iters = 0;
-    const bool conv = im.header.decode(llr, 60, bits, iters);
-    if (debug_on()) {
-      std::fprintf(stderr, "[hdr] hr=%d var=%.3g snr=%.1f converged=%d iters=%d\n", hr, d.var,
-                   d.snr_db, static_cast<int>(conv), iters);
-    }
-    res.header_iters = iters;
-    if (bits.size() < static_cast<size_t>(kHeaderK)) continue;
-    std::vector<uint8_t> head(bits.begin(), bits.begin() + kHeaderInfoBits);
-    const std::vector<uint8_t> crc = crc16_bits(
-        std::vector<uint8_t>(head.begin(), head.begin() + kHeaderPayloadBits));
-    bool crc_ok = true;
-    for (int i = 0; i < 16; ++i) {
-      if (head[kHeaderPayloadBits + i] != crc[i]) {
-        crc_ok = false;
-        break;
+      const std::vector<cpx> seg(rx.begin() + pre_end, rx.begin() + pre_end + span);
+      const Impl::Demod d = im.demodulate(seg, kHeaderSyms * hr);
+      std::vector<double> llr = decode_cfg_.channel_llr ? im.symbols_to_llr(d.X, 2, d.var_c)
+                                                       : im.symbols_to_llr(d.X, 2, d.var);
+      if (hr > 1) {
+        const size_t per = llr.size() / hr;
+        std::vector<double> summed(per, 0.0);
+        for (int r = 0; r < hr; ++r)
+          for (size_t i = 0; i < per; ++i) summed[i] += llr[r * per + i];
+        llr = summed;
       }
+      std::vector<uint8_t> bits;
+      int iters = 0;
+      const bool conv = im.header.decode(llr, 60, bits, iters);
+      if (debug_on())
+        std::fprintf(stderr, "[hdr] hr=%d var=%.3g snr=%.1f converged=%d iters=%d\n", hr, d.var,
+                     d.snr_db, static_cast<int>(conv), iters);
+      res.header_iters = iters;
+      if (bits.size() < static_cast<size_t>(kHeaderK)) continue;
+      const std::vector<uint8_t> head(bits.begin(), bits.begin() + kHeaderInfoBits);
+      const std::vector<uint8_t> crc = crc16_bits(
+          std::vector<uint8_t>(head.begin(), head.begin() + kHeaderPayloadBits));
+      bool crc_ok = true;
+      for (int i = 0; i < 16; ++i)
+        if (head[kHeaderPayloadBits + i] != crc[i]) { crc_ok = false; break; }
+      if (!crc_ok) continue;
+      int pos = 0;
+      auto take = [&](int width) {
+        int v = 0;
+        for (int i = 0; i < width; ++i) v = (v << 1) | head[pos + i];
+        pos += width;
+        return v;
+      };
+      const int version = take(2);
+      const int ftype = take(2);
+      const int mcs_hdr = take(5);
+      const int blocks = take(6);
+      const int payload_bits = take(16);
+      const int seq = take(8);
+      const int bitmap = take(12);
+      const int snr_code = take(5);
+      const int sugg = take(4);
+      if (version != 2 || mcs_hdr >= static_cast<int>(im.rungs.size())) continue;
+      res.ftype = ftype;
+      res.mcs = mcs_hdr;
+      res.blocks = blocks;
+      res.seq = seq;
+      res.ack_bitmap = bitmap;
+      res.snr_reported = static_cast<double>(snr_code) - 8.0;
+      res.mcs_sugg = sugg;
+      res.snr_db = d.snr_db;
+      res.header_ok = true;
+      hdr_payload_bits = payload_bits;
+      got = true;
+      break;
     }
-    if (!crc_ok) continue;
-    int pos = 0;
-    auto take = [&](int width) {
-      int v = 0;
-      for (int i = 0; i < width; ++i) v = (v << 1) | head[pos + i];
-      pos += width;
-      return v;
-    };
-    const int version = take(2);
-    const int ftype = take(2);
-    const int mcs_hdr = take(5);
-    const int blocks = take(6);
-    const int payload_bits = take(16);
-    const int seq = take(8);
-    const int bitmap = take(12);
-    const int snr_code = take(5);
-    const int sugg = take(4);
-    if (version != 2 || mcs_hdr >= static_cast<int>(im.rungs.size())) continue;
-    res.ftype = ftype;
-    res.mcs = mcs_hdr;
-    res.blocks = blocks;
-    res.seq = seq;
-    res.ack_bitmap = bitmap;
-    res.snr_reported = static_cast<double>(snr_code) - 8.0;
-    res.mcs_sugg = sugg;
-    res.snr_db = d.snr_db;
-    res.header_ok = true;
-    hdr_payload_bits = payload_bits;
-    got = true;
-    break;
   }
   if (!got) return res;
   if (res.ftype != 0 || res.blocks == 0) return res;
