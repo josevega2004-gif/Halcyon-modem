@@ -490,9 +490,13 @@ Measured, and worth stating plainly:
   rather than the 3 dB a longer block should buy, so this LDPC saturates at short
   lengths — a code-quality limit, not a bandwidth one, and the clearest target
   left in the design. At 227 bps the crude 4× repeated code is still the most
-  sensitive thing in the ladder and keeps that rung. Below −3.5 dB no payload
-  trick helps: the 2-symbol random-BPSK preamble stops syncing before decoding
-  starts.
+  sensitive thing in the ladder and keeps that rung. Below −3.5 dB no rung
+  decodes end to end, and an earlier version of this file blamed the preamble
+  for it. Measured on the current receiver the preamble is not what stops:
+  the 2-symbol preamble holds its sync 47/48 at −10 dB on AWGN (with or without
+  a ±30 Hz offset) and degrades gradually below, while the header
+  sent once at the mid rungs and the payload sensitivity fail first — see the
+  limits section for the split.
 * **The header follows the frame's whole span.** With the payload strengthened
   but the header sent once, every such mode walled at 0 dB with 100 % header loss
   — twice, once for repeated payloads and again for long codewords, so it is
@@ -806,8 +810,20 @@ preamble+header+ACK cost per exchange.
   version of this file was wrong to blame it. The clear symptom is that stretching
   a codeword past ~2 800 bits buys no further sensitivity, which points at the
   LDPC construction and decoder budget rather than at the frame format. What is
-  genuinely uncovered is the 18–175 bps region below −6.6 dB: the preamble
-  stops syncing below −4 dB, so that region needs a repeated preamble.
+  genuinely uncovered is the 18–175 bps region below −6.6 dB, and an earlier
+  version of this file blamed the preamble for it. Measured on the current
+  receiver, the preamble is not the wall: on COMPACT it syncs 13–15/16 and the
+  header decodes 16/16 at −12 dB while the blocks fail — the 16-FSK payload is
+  the constraint there. On the wide profile under AWGN the preamble holds its
+  sync 47/48 at −10 dB and 41–42/48 at −12 dB, with or without a ±30 Hz offset,
+  and what fails at −4 dB is the header, sent once at the mid rungs: forcing header repetition 4 moves the
+  header wall from −2 to −6 dB and repetition 8 to −8 dB, though the rep-1
+  payload still needs its own repetition to decode end to end. A 4-symbol
+  preamble was also measured and dropped: it fixes raw acquisition on poor
+  fading (16/16 starts against 10–12/16) but changes nothing end to end, where
+  the header can decode it is statistically identical to two symbols, and where
+  it cannot the header fails at the now-correct window anyway — plus it is a
+  wire-format change that costs two symbols of airtime per frame.
 * **Simplified channel model.** AWGN plus a two/three-tap Watterson-style
   fading simulator; no real ionospheric measurements.
 * **No audio/radio front end.** The modem works in complex baseband; an SSB
