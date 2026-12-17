@@ -500,13 +500,13 @@ Measured, and worth stating plainly:
   length and the receiver tries factors 1, 2, 4 and 8 until its CRC passes, since
   it cannot know either before decoding the header. That is a wire-format change,
   hence header version 2.
-* **Known open issue: the 16-symbol rungs' short frames in the C++ receiver.**
-  Rungs whose block is 4 payload symbols (the ladder rows Python builds with
-  `n = 1 392` at 16 symbols per block) currently fail the C++ one-block selftest
-  and interop check at MCS 9 and 16, while Python decodes the same frames. The
-  capture reaches the receiver in full and the padding is sound, so it is not
-  acquisition; the cell-to-carrier mapping the receiver derives for those frames
-  does not match what the Python modulator used. Tracked, not fixed.
+* **Known open issue: the high-order rungs in the C++ receiver.** The C++
+  selftest decodes 9 of 17 rungs where it decoded 17 before, and interop
+  fails at MCS 9 and 16 (16-symbol blocks). Acquisition is ruled out: the
+  header decodes and the frame is complete. The split is by payload modulation
+  (bps >= 4) and by block phase, which points at the demapper's LLR sign
+  convention and at the LDPC soft-input sign rather than at framing or the
+  carrier map. Tracked, not fixed; see the bullet above for the evidence.
 * **These rungs are not estimator targets.** The pilot estimator is noise-loaded
   at low S/N and reports about 9 dB while the channel sits at −3.5 to +0.5 dB, so
   `best_mcs` skips both kinds of low rung entirely; the link reaches them by
@@ -753,18 +753,32 @@ preamble+header+ACK cost per exchange.
 
 ## What is honestly not as good
 
-* **Fading was the weak spot; the receiver, not the estimator, was why.** The
-  Python receiver scaled every payload LLR by one scalar noise variance. A
-  faded subcarrier therefore reached the LDPC decoder as a *confident, wrong*
-  bit, and one dead weakest-channel code failed the whole block — which is why
-  a fade took out every block at once. The C++ receiver had already weighted
-  each cell by `1/|H|²`; the Python one does now, for the header as well as the
-  payload. On `channel.py`'s moderate path (0.5–1 Hz Doppler, 1 ms delay, two
-  taps) a 6-block burst goes from 7 to 64 bursts clean out of 64, and both
-  receivers now decode 24/24 headers and 144/144 blocks at 16 and 22 dB.
-  The figures above (62 bps at 16 dB, 33 bps at 22 dB, 0 % complete) were taken
-  with the scalar receiver and do not describe this build; they are kept
-  because the channel model they were taken on is still the default one.
+* **Fading was the weak spot; the acquisition was why.** The receiver locked
+  onto a peak magnitude, and on a faded capture the 2-symbol random-BPSK
+  preamble's correlation surface is flat enough that a mid-frame lag wins: the
+  frame's own tail lines up with the preamble about as well as the preamble
+  does. Locked 40 symbols in, the header lands on payload noise and no block
+  after it decodes, which is why a fade took out every block at once -- the
+  burst was lost before a payload LLR was computed. Both receivers now
+  nominate starts and keep the first whose header LDPC + CRC-16 passes, which
+  a false lag misses with probability ~2^-16. Measured over 768 captures
+  (awgn/good/moderate/poor x 30/20/16 dB x 32 seeds x 0/30 Hz offset) the C++
+  receiver decoded 733 headers before and 762 after, and on `poor` 1/32
+  bursts now loses its header rather than 3/32. On those same captures every
+  block that follows a decoded header decodes at 30 dB (600/600) and 180/192 at
+  16 dB, so the failures that remain are deep fades inside a block.
+* **Per-cell LLR weighting is not a win, and the header does not use it.** The
+  narrative that "weighting each cell by 1/|H|^2" rescued fading frames was
+  measured against a scalar baseline and did not survive comparison with
+  what that weighting does to a frame that is otherwise fine. Decoding the
+  same bursts with a scalar payload variance gives 10/17 of the one-block
+  selftest rungs and 15/16 two-block rungs; per-cell variance gives 9/17 and
+  16/16, and blocks-after-a-good-header are identical either way (180/192).
+  The header weights per cell for its pilot estimate and decodes with the
+  scalar variance, which is what it has always done. What is open is the
+  demapper: its LLR sign convention does not match `halcyon/qam.py`
+  (positive = bit 1, not bit 0), and the 64/256QAM rungs fail with 4-symbol
+  and 8-symbol blocks alike, which no single block length explains.
 * **The fading model flatters a session.** `Link` draws a fresh fading
   realisation for every burst, as if the ionosphere changed every half second,
   and each burst's capture ends with it, so the pilot estimator sees a hard
@@ -776,12 +790,13 @@ preamble+header+ACK cost per exchange.
   path is the easier problem; a long message under one deep fade is the real
   one, and the second column is the number to plan with. Re-run any of this
   with `python -m halcyon.bench --mode goodput --channel moderate --persist`.
-* **Which failures are which.** `python -m halcyon.burstlength` separates them:
-  on the `poor` path over 32 seeds, 6-block and 12-block bursts lost their
-  header 0/32 and 0/32 times and decoded cleanly 29/32 and 32/32 with the
-  Python receiver, so nothing was being lost at acquisition. The failures that
-  remain are deep fades landing inside a block, spread over the burst in
-  proportion to how long it is; selective repeat handles them per block.
+* **Which failures are which.** `python -m halcyon.burstlength` separates
+  them, and its numbers were taken before the acquisition was reworked:
+  re-measured with the current receiver on the `poor` path over 32 seeds,
+  6-block and 12-block bursts lose the header 1/32 times at 30, 20 and 16 dB,
+  close to Python's 0/32. The failures that remain are deep fades landing
+  inside a block, spread over the burst in proportion to how long it is;
+  selective repeat handles them per block.
 * **The QPSK rungs are expensive per decibel, and it is still not the header.**
   QPSK ¼ to ½ spans 906 → 1 812 bps for 2.1 dB, and what is left is short-block
   coding length, not the header: measured on its own at 24 channel seeds per
