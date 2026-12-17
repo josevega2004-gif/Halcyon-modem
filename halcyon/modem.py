@@ -321,7 +321,14 @@ class Modem:
                 if h_off + span - rx.size > 4 * sym_len:
                     break
                 rx = np.pad(rx, (0, h_off + span - rx.size))
-            Xh, var_h, snr_h = self.phy.demodulate(rx[h_off : h_off + span], hs * hr)
+            # per_cell for the header as for the payload: the header sits on the
+            # same carriers, so a fade that nulls them must not reach the decoder
+            # as confident wrong bits.  On channel.py's moderate path a 6-block
+            # burst that lost its header decoded zero blocks, so this was the
+            # limiting path on fading, not the payload.
+            Xh, var_h, snr_h = self.phy.demodulate(
+                rx[h_off : h_off + span], hs * hr, per_cell=True
+            )
             llr_h = self.phy.symbols_to_llr(Xh, 2, var_h)
             if hr > 1:
                 llr_h = llr_h.reshape(hr, llr_h.size // hr).sum(axis=0)
@@ -404,7 +411,11 @@ class Modem:
                 self.phy, _mode, blocks
             )
         else:
-            X, var, snr = self.phy.demodulate(rx[p_off : p_off + n_syms * sym_len], n_syms)
+            # per_cell: judge each cell by its own |H|^2, so a faded carrier
+            # does not reach the decoder as a confident wrong bit (as in cpp/).
+            X, var, snr = self.phy.demodulate(
+                rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
+            )
             res.snr_db = snr if np.isfinite(snr) else snr_h
             llr = self.phy.symbols_to_llr(X, _mode.bps, var)
         n, k = block_sizes(self.phy, res.mcs)

@@ -1062,10 +1062,13 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
     }
     std::vector<cpx> seg(rx.begin() + h_off, rx.begin() + h_off + span);
     const Impl::Demod d = im.demodulate(seg, kHeaderSyms * hr);
-    // The header gets the same per-carrier weighting as the payload: the
-    // physical noise after equalisation is sigma^2/|H|^2 there too, and a
-    // faded header is exactly what costs a whole frame.
-    std::vector<double> llr = im.symbols_to_llr(d.X, 2, d.var_c);
+    // The header gets the same per-carrier weighting as the payload -- the
+    // physical noise after equalisation is sigma^2/|H|^2 there too, and a faded
+    // header is what costs a whole frame -- unless the operator asked for a
+    // flat channel, which the payload path honours as well (--llr flat, so a
+    // capture can be replayed the old way).
+    std::vector<double> llr = decode_cfg_.channel_llr ? im.symbols_to_llr(d.X, 2, d.var_c)
+                                                     : im.symbols_to_llr(d.X, 2, d.var);
     if (hr > 1) {
       const size_t per = llr.size() / hr;
       std::vector<double> summed(per, 0.0);

@@ -746,21 +746,35 @@ preamble+header+ACK cost per exchange.
 
 ## What is honestly not as good
 
-* **Fading is the weak spot.** Measured on a moderate Watterson path
-  (0.5–1 Hz Doppler, 1 ms delay, two taps): 62 bps at 16 dB and 33 bps at
-  22 dB, with 0 % of 4 000-byte messages completed. **These figures predate a
-  fix to the channel model.** `fractional_delay` used to shift a burst
-  *circularly*, wrapping its tail onto its start — a free cyclic prefix for the
-  receiver, and a destroyed last block. It is a linear delay now. The two agree
-  on AWGN, where there are no delay taps and nothing above changes, but on this
-  same moderate path an 800-byte transfer measured 83 bps at 22 dB with the
-  wrapping delay against 60 bps with the linear one, so treat the numbers in
-  this section as optimistic until they are re-run. The payload interleaver
-  spreads every codeword across every block in the burst, so a fade degrades
-  all blocks equally instead of failing a few and letting selective repeat fix
-  them; frequency-selective nulls also hurt linear pilot interpolation across
-  a 4-carrier spacing. Per-block interleaving plus a proper 2D channel
-  estimate is the fix, and it is the single highest-value change left.
+* **Fading was the weak spot; the receiver, not the estimator, was why.** The
+  Python receiver scaled every payload LLR by one scalar noise variance. A
+  faded subcarrier therefore reached the LDPC decoder as a *confident, wrong*
+  bit, and one dead weakest-channel code failed the whole block — which is why
+  a fade took out every block at once. The C++ receiver had already weighted
+  each cell by `1/|H|²`; the Python one does now, for the header as well as the
+  payload. On `channel.py`'s moderate path (0.5–1 Hz Doppler, 1 ms delay, two
+  taps) a 6-block burst goes from 7 to 64 bursts clean out of 64, and both
+  receivers now decode 24/24 headers and 144/144 blocks at 16 and 22 dB.
+  The figures above (62 bps at 16 dB, 33 bps at 22 dB, 0 % complete) were taken
+  with the scalar receiver and do not describe this build; they are kept
+  because the channel model they were taken on is still the default one.
+* **The fading model flatters a session.** `Link` draws a fresh fading
+  realisation for every burst, as if the ionosphere changed every half second,
+  and each burst's capture ends with it, so the pilot estimator sees a hard
+  edge at the frame end that a real receiver's capture does not have. On a
+  4 000-byte message these two effects decide the goodput: per-burst noise
+  measured 1 207 bps at 22 dB and 2 683 bps at 16 dB, while one fade held for
+  the whole message (`--persist`) gives 443 bps at 22 dB and 638 bps at 16 dB
+  with the Doppler label read at face value. A small, complete burst on a quiet
+  path is the easier problem; a long message under one deep fade is the real
+  one, and the second column is the number to plan with. Re-run any of this
+  with `python -m halcyon.bench --mode goodput --channel moderate --persist`.
+* **Which failures are which.** `python -m halcyon.burstlength` separates them:
+  on the `poor` path over 32 seeds, 6-block and 12-block bursts lost their
+  header 0/32 and 0/32 times and decoded cleanly 29/32 and 32/32 with the
+  Python receiver, so nothing was being lost at acquisition. The failures that
+  remain are deep fades landing inside a block, spread over the burst in
+  proportion to how long it is; selective repeat handles them per block.
 * **The QPSK rungs are expensive per decibel, and it is still not the header.**
   QPSK ¼ to ½ spans 906 → 1 812 bps for 2.1 dB, and what is left is short-block
   coding length, not the header: measured on its own at 24 channel seeds per

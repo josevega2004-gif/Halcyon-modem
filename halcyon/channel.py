@@ -64,6 +64,12 @@ class Channel:
     # (delay in ms, relative gain in dB, doppler spread in Hz)
     taps: tuple[tuple[float, float, float], ...] = ((0.0, 0.0, 0.0),)
     seed: int = 0
+    # Scale of the Doppler process.  ``doppler_process`` builds a Gaussian
+    # spectrum, whose frequency axis has a sigma of ~0.42 of the value passed
+    # to it, so a tap labelled 1 Hz was measured to fade at about 0.42 Hz.
+    # 1/0.42 restores the label; 1.0 reproduces every number measured before
+    # this was documented, which is what the README tables were taken on.
+    doppler_scale: float = 1.0
 
     def __post_init__(self) -> None:
         self.rng = np.random.default_rng(self.seed)
@@ -72,7 +78,13 @@ class Channel:
         x = np.asarray(x, dtype=complex)
         y = np.zeros(x.size, dtype=complex)
         for delay_ms, gain_db, fd in self.taps:
-            g = 10.0 ** (gain_db / 20.0) * doppler_process(x.size, self.fs, fd, self.rng)
+            g = 10.0 ** (gain_db / 20.0) * doppler_process(
+                x.size, self.fs, fd * self.doppler_scale, self.rng
+            )
+            # ``fractional_delay`` takes a delay in *samples* (fs is per second),
+            # so ms -> samples is delay_ms * fs / 1000.  A 1 ms tap is thus 12
+            # samples (60 deg across 2.7 kHz), not 144: the impulse-response
+            # probe pins this at 12.
             y += g * fractional_delay(x, delay_ms * 1e-3 * self.fs)
         p_in = float(np.mean(np.abs(x) ** 2))
         p_out = float(np.mean(np.abs(y) ** 2))

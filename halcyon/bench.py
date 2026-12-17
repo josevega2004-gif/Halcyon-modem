@@ -157,12 +157,26 @@ def measure_thresholds(
 
 
 # ----------------------------------------------------------------------- goodput
+def _make_session_channel(kind: str, snr: float, seed: int, phy: Phy):
+    """One fading path for a whole ARQ message (``--persist``).
+
+    A message is one continuous fade -- tens of seconds against a ~1 s
+    coherence time -- so drawing a fresh one per burst flatters the link: it
+    is as if the ionosphere changed every half second.  The per-burst default
+    is kept because every published goodput number was measured on it.
+    """
+    return make_channel(
+        kind, float(snr), seed=int(seed) & 0x7FFFFFFF, bandwidth_hz=phy.bandwidth_hz
+    )
+
+
 def measure_goodput(
     kind: str,
     snrs: np.ndarray,
     message_bytes: int,
     messages: int,
     phy: Phy | None = None,
+    persist: bool = False,
 ) -> list[dict]:
     # The geometry decides both the ladder and the bandwidth the S/N axis is
     # referred to, so a narrow profile has to be measured on its own band.
@@ -174,14 +188,18 @@ def measure_goodput(
         for i in range(messages):
             rng = np.random.default_rng(5000 + i)
             data = rng.integers(0, 256, message_bytes, dtype=np.uint8).tobytes()
-            link = Link(
-                modem,
-                LinkConfig(),
-                make_channel=lambda s, k=kind: make_channel(
-                    k, float(snr), seed=int(s), bandwidth_hz=phy.bandwidth_hz
-                ),
-                seed=i,
-            )
+            if persist:
+                session = _make_session_channel(kind, snr, i, phy)
+                link = Link(modem, LinkConfig(), make_channel=lambda s, _c=session: _c, seed=i)
+            else:
+                link = Link(
+                    modem,
+                    LinkConfig(),
+                    make_channel=lambda s, k=kind: make_channel(
+                        k, float(snr), seed=int(s), bandwidth_hz=phy.bandwidth_hz
+                    ),
+                    seed=i,
+                )
             st = link.run(data)
             gps.append(st.goodput_bps)
             mcses.append(st.mean_mcs)
@@ -411,6 +429,11 @@ def main() -> None:
     )
     ap.add_argument("--channel", default="awgn", choices=["awgn", "good", "moderate", "poor"])
     ap.add_argument(
+        "--persist",
+        action="store_true",
+        help="goodput: one fading path per ARQ message instead of one per burst",
+    )
+    ap.add_argument(
         "--profile",
         choices=["wide", "robust", "compact", "deep", "nano", "micro", "mini"],
         default="wide",
@@ -498,7 +521,7 @@ def main() -> None:
         )
         snrs = np.arange(args.snr_min, args.snr_max + 1e-9, args.snr_step)
         rows = measure_goodput(
-            args.channel, snrs, args.message_bytes, args.messages, phy
+            args.channel, snrs, args.message_bytes, args.messages, phy, args.persist
         )
         table = goodput_table(rows, phy)
         stem = "goodput_" + args.channel + (
