@@ -500,13 +500,15 @@ Measured, and worth stating plainly:
   length and the receiver tries factors 1, 2, 4 and 8 until its CRC passes, since
   it cannot know either before decoding the header. That is a wire-format change,
   hence header version 2.
-* **Known open issue: the high-order rungs in the C++ receiver.** The C++
-  selftest decodes 9 of 17 rungs where it decoded 17 before, and interop
-  fails at MCS 9 and 16 (16-symbol blocks). Acquisition is ruled out: the
-  header decodes and the frame is complete. The split is by payload modulation
-  (bps >= 4) and by block phase, which points at the demapper's LLR sign
-  convention and at the LDPC soft-input sign rather than at framing or the
-  carrier map. Tracked, not fixed; see the bullet above for the evidence.
+* **The high-order rungs in the C++ receiver were an acquisition bug, not a
+  demapper one.** The C++ selftest decoded 9 of 17 rungs and interop failed
+  at MCS 9 and 16 while Python decoded the same frames. The header decodes
+  because it is short, coded and repeated, so it verifies across the whole
+  +-3 Hz CFO trim; the verification loop accepted the first trim that passed,
+  locked zero-CFO frames onto -3 Hz, and derotated the payload by a phase ramp
+  that destroyed subcarrier orthogonality. QPSK survived the leakage; 16QAM
+  7/8 and above did not, which is the modulation-ordered split. Verifying at
+  the lead's own offset first fixed it: selftest 17/17, interop clean.
 * **These rungs are not estimator targets.** The pilot estimator is noise-loaded
   at low S/N and reports about 9 dB while the channel sits at −3.5 to +0.5 dB, so
   `best_mcs` skips both kinds of low rung entirely; the link reaches them by
@@ -775,10 +777,10 @@ preamble+header+ACK cost per exchange.
   selftest rungs and 15/16 two-block rungs; per-cell variance gives 9/17 and
   16/16, and blocks-after-a-good-header are identical either way (180/192).
   The header weights per cell for its pilot estimate and decodes with the
-  scalar variance, which is what it has always done. What is open is the
-  demapper: its LLR sign convention does not match `halcyon/qam.py`
-  (positive = bit 1, not bit 0), and the 64/256QAM rungs fail with 4-symbol
-  and 8-symbol blocks alike, which no single block length explains.
+  scalar variance, which is what it has always done. (The demapper sign
+  convention suspected here was never the fault: the high-rung failures were
+  the acquisition CFO bug above, fixed since; the selftest numbers quoted here
+  predate that fix.)
 * **The fading model flatters a session.** `Link` draws a fresh fading
   realisation for every burst, as if the ionosphere changed every half second,
   and each burst's capture ends with it, so the pilot estimator sees a hard
