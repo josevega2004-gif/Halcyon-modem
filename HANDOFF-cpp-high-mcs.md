@@ -1,6 +1,15 @@
 # Handoff: C++ receiver fails the high-order rungs
 
-Status: **open, root cause unknown.** This document exists so the next person can
+Status: **RESOLVED** — see the fix commit. Root cause: the acquisition
+verification loop tried its +-3 Hz CFO trim in sweep order (-3 first) and
+accepted the first offset that passed the header CRC.  The header, being
+short, coded and repeated, decodes across the whole trim, so a zero-CFO
+frame locked onto -3 Hz and `receive` derotated the payload by a phase ramp
+that destroyed subcarrier orthogonality.  QPSK survived the leakage; 16QAM
+7/8 and above did not.  The fix verifies at the lead's own offset first and
+widens symmetrically.  Everything below is kept as the investigation record.
+
+Status (was): **open, root cause unknown.** This document exists so the next person can
 pick up without repeating the dead ends. Written after an investigation in which
 several confident hypotheses turned out to be measurement errors; the "ruled out"
 section is as important as the evidence.

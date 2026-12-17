@@ -1121,9 +1121,14 @@ struct Modem::Impl {
         const bool near = k == 0 || std::abs(cands[k].start - lead_at) < std::abs(cands.front().start - lead_at);
         order.push_back({near ? 1.0 : 2.0 + static_cast<double>(k), cands[k]});
       }
+      // Trim order matters: the header decodes across the whole +-3 Hz trim
+      // (it is short, coded and repeated), so verifying in sweep order locks
+      // onto -3 Hz on a zero-CFO frame and derotates the payload by a ramp
+      // that destroys subcarrier orthogonality -- QPSK survives it, 16QAM and
+      // above do not.  Try the lead's own offset first and widen symmetrically.
       for (const auto& cand : order) {
         for (int even = 1; even >= 0; --even) {
-          for (int df = -3; df <= 3; ++df) {
+          for (const int df : {0, -1, 1, -2, 2, -3, 3}) {
             const Verified v{cand.second.start, even != 0, lead_f + df, cand.second.start};
             int so = 0, mo = 0;
             if (headerTry(rx, v, cfg, so, mo) == 0) continue;
