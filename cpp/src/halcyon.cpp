@@ -203,7 +203,11 @@ struct Code {
   using BitCheck = std::function<bool(const std::vector<uint8_t>&)>;
 
   struct DecodeOpts {
-    int max_iter = 40;
+    // 150, measured on the Python receiver (same algorithm, same early exit):
+    // raising the cap from 40 cut block FER at every point measured on both
+    // profiles and regressed nothing.  The cap only binds on frames that were
+    // going to fail anyway; a converged codeword exits early.
+    int max_iter = 150;
     bool min_sum = false;
     double ms_scale = 0.75;
     int osd_flips = 0;
