@@ -500,6 +500,13 @@ Measured, and worth stating plainly:
   length and the receiver tries factors 1, 2, 4 and 8 until its CRC passes, since
   it cannot know either before decoding the header. That is a wire-format change,
   hence header version 2.
+* **Known open issue: the 16-symbol rungs' short frames in the C++ receiver.**
+  Rungs whose block is 4 payload symbols (the ladder rows Python builds with
+  `n = 1 392` at 16 symbols per block) currently fail the C++ one-block selftest
+  and interop check at MCS 9 and 16, while Python decodes the same frames. The
+  capture reaches the receiver in full and the padding is sound, so it is not
+  acquisition; the cell-to-carrier mapping the receiver derives for those frames
+  does not match what the Python modulator used. Tracked, not fixed.
 * **These rungs are not estimator targets.** The pilot estimator is noise-loaded
   at low S/N and reports about 9 dB while the channel sits at −3.5 to +0.5 dB, so
   `best_mcs` skips both kinds of low rung entirely; the link reaches them by
