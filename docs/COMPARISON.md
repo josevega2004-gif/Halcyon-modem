@@ -108,12 +108,12 @@ Mini and micro are bench/console profiles, not host fallbacks
 | robust | 562 Hz | QPSK 1/3 | 250 bps | 2.0 dB | −4.9 dB |
 | robust | 562 Hz | QPSK 3/4 | 562 bps | 5.5 dB | −1.4 dB |
 | robust | 562 Hz | 16QAM 1/2 | 750 bps | 8.5 dB | +1.6 dB |
-| compact | 492 Hz | 16FSK 1/4 r2 | 10 bps | −7.5 dB | −15.0 dB |
-| compact | 492 Hz | 16FSK 1/4 | 21 bps | −6.0 dB | −13.5 dB |
-| compact | 492 Hz | 16FSK 1/2 | 42 bps | −4.0 dB | −11.5 dB |
-| compact | 492 Hz | 16FSK 3/4 | 62 bps | −2.5 dB | −10.0 dB |
-| compact | 492 Hz | BPSK 1/4 L2 | 78 bps | +0.5 dB | −7.0 dB |
-| compact | 492 Hz | 16FSK 1/2 V9 | 41 bps | −4.5 dB | −12.0 dB |
+| compact | 492 Hz | 16FSK 1/4 r2 | 10 bps | −7.0 dB | −14.5 dB |
+| compact | 492 Hz | 16FSK 1/4 | 21 bps | −5.5 dB | −13.0 dB |
+| compact | 492 Hz | 16FSK 1/2 | 42 bps | −3.5 dB | −11.0 dB |
+| compact | 492 Hz | 16FSK 3/4 | 62 bps | −2.0 dB | −9.5 dB |
+| compact | 492 Hz | BPSK 1/4 L2 | 78 bps | 0.0 dB | −7.5 dB |
+| compact | 492 Hz | 16FSK 1/2 V9 | 41 bps | −4.0 dB | −11.5 dB |
 | deep | 375 Hz | 16FSK 1/4 | 21 bps | −5.0 dB | −13.6 dB |
 | deep | 375 Hz | 16FSK 1/2 | 42 bps | −3.5 dB | −12.1 dB |
 | deep | 375 Hz | 16FSK 3/4 | 62 bps | −1.5 dB | −10.1 dB |
@@ -147,7 +147,7 @@ The ROBUST frame sizes are the 510 B / 170 B MTUs in the control-port table.
 At the bottom of the scale the design intent differs. modem73's documented
 floor is 99 bps in 600 Hz, plus MFSK as a weak-signal backup; it publishes no
 negative-S/N threshold. Halcyon's 16-FSK and 8-FSK rungs are built to decode at
-negative in-band S/N, down to −7.5 dB in 492 Hz and an equivalent −18.5 dB at
+negative in-band S/N, down to −7.0 dB in 492 Hz and an equivalent −18.5 dB at
 2.7 kHz, at 8.8–62 bps. How much absolute signal that saves cannot be compared
 without a modem73 measurement on the same channel.
 

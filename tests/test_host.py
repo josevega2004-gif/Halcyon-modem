@@ -182,7 +182,7 @@ def test_margin_recovery_is_logged_and_a_second_drop_warns_again():
     assert len(recovered) == 1, recovered
     assert "L4 BPSK 1/4 L2" in recovered[0], recovered[0]
     assert "+20.0 dB" in recovered[0], recovered[0]
-    assert "+27.0 dB" in recovered[0], recovered[0]
+    assert "+27.5 dB" in recovered[0], recovered[0]
     assert ", after " in recovered[0], recovered[0]
     assert recovered[0].endswith(" s)"), recovered[0]
     seconds = float(recovered[0].split(", after ", 1)[1].split(" s)", 1)[0])

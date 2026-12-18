@@ -136,41 +136,42 @@ MCS_TABLE: tuple[MCS, ...] = (
     # -2 dB as the 2 784-bit one rather than 3 dB better, so beyond about 2 800 bits
     # this LDPC stops improving and the short repeated code is the most sensitive
     # thing the ladder has.  What limits the bottom is our short-block code
-    # behaviour, not the bandwidth; and below -4 dB the 2-symbol preamble stops
-    # syncing whatever the block length.
+    # behaviour, not the bandwidth.  (The preamble is not the wall either:
+    # measured, start sync holds 47/48 at -10 dB with +-30 Hz of offset; below
+    # -4 dB it is the header and the payload detection that fail.)
     #
     # The reported-S/N column reads high here (about 9 dB) because the pilot
     # estimator is noise-loaded at low S/N, so rate control never targets these
     # modes from the estimator (see ``best_mcs``); the link steps down into them
     # after failures instead.
-    MCS(2, 1 / 4, "QPSK 1/4 r4", 8.1, -3.0, 4),
-    MCS(2, 1 / 8, "QPSK 1/8 L4", 7.2, -2.0, 1, 4),
-    MCS(2, 1 / 4, "QPSK 1/4 L2", 5.9, 0.0, 1, 2),
-    MCS(2, 1 / 3, "QPSK 1/3", 5.8, 2.0),
-    MCS(2, 1 / 2, "QPSK 1/2", 5.8, 2.6),
-    MCS(2, 3 / 4, "QPSK 3/4", 7.1, 5.7),
+    MCS(2, 1 / 4, "QPSK 1/4 r4", 11.9, -4.5, 4),
+    MCS(2, 1 / 8, "QPSK 1/8 L4", 7.8, -2.5, 1, 4),
+    MCS(2, 1 / 4, "QPSK 1/4 L2", 6.4, -0.5, 1, 2),
+    MCS(2, 1 / 3, "QPSK 1/3", 5.7, 1.5),
+    MCS(2, 1 / 2, "QPSK 1/2", 6.0, 3.1),
+    MCS(2, 3 / 4, "QPSK 3/4", 6.9, 5.2),
     # Fills the 2.5 dB hole between QPSK 3/4 and 16QAM 1/2: the old ladder
     # charged 2.9 dB for 906 bps there, and part of that was the constellation
-    # change rather than the rate.  At 7.0 dB this carries 3 172 bps where the
+    # change rather than the rate.  At 7.5 dB this carries 3 172 bps where the
     # old ladder carried 2 719.
-    MCS(2, 7 / 8, "QPSK 7/8", 8.1, 7.0),
-    MCS(4, 1 / 2, "16QAM 1/2", 9.3, 8.6),
-    MCS(4, 2 / 3, "16QAM 2/3", 10.9, 10.3),
-    MCS(4, 3 / 4, "16QAM 3/4", 11.8, 11.5),
-    MCS(4, 7 / 8, "16QAM 7/8", 14.0, 13.7),
-    MCS(6, 2 / 3, "64QAM 2/3", 15.8, 15.6),
-    MCS(6, 3 / 4, "64QAM 3/4", 17.5, 17.4),
+    MCS(2, 7 / 8, "QPSK 7/8", 8.5, 7.5),
+    MCS(4, 1 / 2, "16QAM 1/2", 8.9, 8.1),
+    MCS(4, 2 / 3, "16QAM 2/3", 11.3, 10.8),
+    MCS(4, 3 / 4, "16QAM 3/4", 12.3, 12.0),
+    MCS(4, 7 / 8, "16QAM 7/8", 13.6, 13.2),
+    MCS(6, 2 / 3, "64QAM 2/3", 16.3, 16.1),
+    MCS(6, 3 / 4, "64QAM 3/4", 16.9, 16.9),
     # Replaces 256QAM 2/3, which bought +1.6 % rate over 64QAM 7/8 for a whole
     # decibel -- it was never on the frontier.  This sits in the 2.2 dB gap
     # between 64QAM 3/4 and 64QAM 7/8 instead.
-    MCS(6, 5 / 6, "64QAM 5/6", 18.7, 18.8),
-    MCS(6, 7 / 8, "64QAM 7/8", 19.7, 19.6),
-    MCS(8, 5 / 6, "256QAM 5/6", 24.2, 24.1),
+    MCS(6, 5 / 6, "64QAM 5/6", 18.2, 18.3),
+    MCS(6, 7 / 8, "64QAM 7/8", 19.2, 19.1),
+    MCS(8, 5 / 6, "256QAM 5/6", 24.7, 24.6),
     # Rate 8/9 at 256QAM extends the ceiling itself: +6.7 % rate (12 889 bps)
     # for about a decibel of signal, measured at 6 frames.  It is the only way
     # up from here short of a wider band, and 5/6 stays below it because a link
     # should not need the extra decibel when 5/6 already closes.
-    MCS(8, 8 / 9, "256QAM 8/9", 25.1, 25.0),
+    MCS(8, 8 / 9, "256QAM 8/9", 25.6, 25.5),
 )
 
 
@@ -245,20 +246,20 @@ COMPACT_TABLE: tuple[MCS, ...] = (
     # code at n = 864 measured a 0.33 block-error floor that did not move with
     # S/N or with the LLR scale, so the rung is built the way that measured
     # clean -- send the codeword twice and sum the LLRs.
-    MCS(2, 1 / 4, "16FSK 1/4 r2", -8.6, -7.5, 2, 12, False, "mfsk"),
+    MCS(2, 1 / 4, "16FSK 1/4 r2", -7.8, -7.0, 2, 12, False, "mfsk"),
     # 21 bps.  Every rung here is non-coherent: at these rates the receiver cannot
     # form a channel estimate worth having, and 16-FSK does not need one.
-    MCS(2, 1 / 4, "16FSK 1/4", -6.5, -6.0, 1, 12, False, "mfsk"),
+    MCS(2, 1 / 4, "16FSK 1/4", -5.9, -5.5, 1, 12, False, "mfsk"),
     # The two rungs that replaced coherent BPSK, measured against it: 16-FSK 1/2
     # carries *more* than BPSK 1/8 (42 against 39 bps) for 4.0 dB less signal
     # (-4.0 against 0.0 dB), and 16-FSK 3/4 does 62 bps at -2.5 dB.  BPSK 1/8 was
     # dropped as dominated; the coherent modes were paying for a channel estimate
     # that pilot interpolation cannot deliver at -4 dB.
-    MCS(2, 1 / 2, "16FSK 1/2", -4.0, -4.0, 1, 12, False, "mfsk"),
-    MCS(2, 3 / 4, "16FSK 3/4", -2.2, -2.5, 1, 12, False, "mfsk"),
+    MCS(2, 1 / 2, "16FSK 1/2", -3.4, -3.5, 1, 12, False, "mfsk"),
+    MCS(2, 3 / 4, "16FSK 3/4", -1.7, -2.0, 1, 12, False, "mfsk"),
     # Top rung of the narrow ladder: coherent BPSK still wins on rate, 78 bps, and
     # earns its 3.5 dB over 16-FSK 3/4 by carrying 26 % more.
-    MCS(1, 1 / 4, "BPSK 1/4 L2", 5.7, 0.5, 1, 2),
+    MCS(1, 1 / 4, "BPSK 1/4 L2", 5.7, 0.0, 1, 2),
     # Same 16-FSK 1/2 shape as the rung above it, with the block code replaced by
     # the K=9 convolutional code and Viterbi decoding.  Appended at the end
     # rather than inserted beside its sibling because MCS indices travel in the
@@ -271,8 +272,8 @@ COMPACT_TABLE: tuple[MCS, ...] = (
     # less than the 0.5-1 dB the ideal non-coherent comparison promised -- the
     # pilot estimate, header and sync eat part of it, and 96 blocks per point
     # leaves about +-0.5 dB.  The threshold below is the measured channel S/N;
-    # the reported tone-energy S/N at that point is -4.6 dB.
-    MCS(2, 1 / 2, "16FSK 1/2 V9", -4.6, -4.5, 1, 12, False, "mfsk", 4, "conv9"),
+    # the reported tone-energy S/N at that point is -4.1 dB.
+    MCS(2, 1 / 2, "16FSK 1/2 V9", -4.1, -4.0, 1, 12, False, "mfsk", 4, "conv9"),
 )
 
 
