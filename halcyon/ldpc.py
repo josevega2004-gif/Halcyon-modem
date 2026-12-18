@@ -187,6 +187,15 @@ class LDPCCode:
             return bits, True, iters
 
         llr = np.asarray(llr, dtype=np.float64).ravel()
+        # Measured, do not re-litigate: on this staircase family the adaptive
+        # column choice below is always singular.  B (the n-k least-reliable
+        # columns) has GF(2) rank deficiency 3-19 on every real failed block
+        # (H[:, k:] alone inverts, but no mixed subset of 432 columns does),
+        # so _gf2_inverse returns None and this path silently gives up.  A
+        # working systematic fallback (S = the info columns, flips over the
+        # least-reliable window) recovers 0-2 blocks per 71-110 failures at
+        # the COMPACT waterfalls: BP failures there are median 16 info-bit
+        # errors deep, far outside order-2 reach.  OSD is not a lever here.
         order = np.argsort(-np.abs(llr), kind="stable")
         k = self.k
         A = self.H[:, order[:k]]

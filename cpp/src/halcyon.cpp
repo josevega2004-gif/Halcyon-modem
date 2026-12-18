@@ -324,6 +324,13 @@ struct Code {
   bool osd(const std::vector<double>& llr, int window, int max_flips,
            std::vector<uint8_t>& out, const BitCheck& check) const {
     if (max_flips <= 0 || rows <= 0 || n <= k) return false;
+    // Measured on the Python side (same staircase construction): the least-
+    // reliable columns below are always GF(2)-singular for this code family
+    // (rank deficiency 3-19 on every real failed block), so the elimination
+    // returns false and OSD never fires; a working systematic fallback still
+    // recovered 0-2 blocks per 71-110 waterfall failures (BP failures are
+    // median 16 info-bit errors deep).  Leave osd_flips at 0 unless the code
+    // construction or the failure regime changes.
     const int W = (rows + 63) / 64;  // 64-bit words per GF(2) row
     std::vector<uint64_t> H(static_cast<size_t>(rows) * W, 0);
     for (int r = 0; r < rows; ++r) {
