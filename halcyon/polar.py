@@ -18,6 +18,19 @@ LLRs follow the same convention as :mod:`halcyon.ldpc`: positive means bit 0.
 This is an experimental decoder, not part of the frame format: no MCS uses it
 yet.  ``results/short_block_decoders.md`` holds the measured comparison with
 the LDPC codes at n=512, k=104, and ``tools/compare_short_block.py`` reruns it.
+
+The advantage measured there is on coherent BPSK/QPSK; it does not carry to
+the non-coherent 16-FSK gap rungs that motivated looking at polar here.  The
+COMPACT (576, 144) FSK block forces a 1024-bit mother punctured to 576 (43.75%
+erasure, against the 15.6% of the coherent comparison), and tone-energy LLRs
+carry no reliability structure for the bit-channel ordering to assume.  Through
+the modem's own FSK chain polar halves block error near the rep=2 rung's knee
+(7.2% vs 15.8% at -8.0 dB, 360 blocks, 3 seeds; about 0.2 dB of threshold) but
+shows no gain on rep=1 (56.7% vs 51.7% at -7 dB) -- far under the 1.2-1.5 dB
+the coherent numbers suggested, and not worth a wire change or a C++ port for
+the gap.  The FSK rungs stay on the staircase LDPC.  Interface note for any
+future port: ``decode`` returns the length-n source-bit vector; the k message
+bits are ``src[self.info]``, not a prefix of it.
 """
 
 from __future__ import annotations
