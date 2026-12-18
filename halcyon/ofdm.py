@@ -265,25 +265,41 @@ class Phy:
 
     # ----------------------------------------------------------- demodulation
     def _smooth_pilots(self, Hp: np.ndarray) -> np.ndarray:
-        """3-tap average across pilots, then across adjacent symbols.
+        """Smooth the pilot channel estimates across pilots, then across symbols.
 
         Raw pilot estimates are noisy, and interpolating straight from them costs
         about 2.0 dB of EVM at any practical S/N (measured: 120 QPSK symbols over
-        AWGN, excess EVM against perfect CSI).  Averaging three neighbouring
-        pilots and three neighbouring symbols brings that to ~0.5 dB.
+        AWGN, excess EVM against perfect CSI).  Smoothing averages the noise down.
 
-        Both averages are safe for the channel this modem targets: pilot spacing
-        is 4 bins (94 Hz), so a 3-pilot average spans ~188 Hz, well inside the
-        coherence bandwidth of a 1-3 ms path; and 3 symbols are 144 ms against a
-        fading coherence time near 1 s.  With only two symbols (the header) the
-        time average is skipped rather than biased.
+        The two axes are widened differently, because the channel treats them
+        differently (measured on the wide QPSK 1/4 rung, block error rate):
+
+        * Across pilots (frequency) stays a 3-tap average.  Pilot spacing is 4
+          bins (94 Hz), so three pilots span ~188 Hz, inside the coherence
+          bandwidth of a 1-3 ms path.  Widening this axis helps a flat AWGN
+          channel a lot but roughly doubles the error rate on a dispersive 'poor'
+          path (13% -> 23% at +1 dB): a wide frequency kernel averages across
+          frequency-selective fades, which is exactly what must not happen.
+
+        * Across symbols (time) uses a 5-tap binomial.  Five symbols are ~240 ms,
+          still far inside the ~1 s fading coherence time, so widening this axis
+          only averages noise -- it never smears real fading.  It halves the AWGN
+          error rate near threshold (30% -> 16% at -5.5 dB) and is neutral on the
+          dispersive paths.  A segment too short for five taps falls back to three
+          (the repeated header); a two-symbol header skips the time average.
         """
-        k = np.array([0.25, 0.5, 0.25])
+        k3 = np.array([0.25, 0.5, 0.25])
         P = np.pad(Hp, ((0, 0), (1, 1)), mode="edge")
-        Hs = k[0] * P[:, :-2] + k[1] * P[:, 1:-1] + k[2] * P[:, 2:]
-        if Hs.shape[0] >= 3:
+        Hs = k3[0] * P[:, :-2] + k3[1] * P[:, 1:-1] + k3[2] * P[:, 2:]
+        n = Hs.shape[0]
+        if n >= 5:
+            k5 = np.array([1.0, 4.0, 6.0, 4.0, 1.0]) / 16.0
+            T = np.pad(Hs, ((2, 2), (0, 0)), mode="edge")
+            Hs = (k5[0] * T[:-4] + k5[1] * T[1:-3] + k5[2] * T[2:-2]
+                  + k5[3] * T[3:-1] + k5[4] * T[4:])
+        elif n >= 3:
             T = np.pad(Hs, ((1, 1), (0, 0)), mode="edge")
-            Hs = k[0] * T[:-2] + k[1] * T[1:-1] + k[2] * T[2:]
+            Hs = k3[0] * T[:-2] + k3[1] * T[1:-1] + k3[2] * T[2:]
         return Hs
 
     def demodulate(

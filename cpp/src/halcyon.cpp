@@ -706,7 +706,28 @@ struct Modem::Impl {
         Hs[static_cast<size_t>(s) * kPilots + p] = 0.25 * a + 0.5 * b + 0.25 * c;
       }
     }
-    if (n_syms >= 3) {
+    if (n_syms >= 5) {
+      // Time axis: 5-tap binomial [1,4,6,4,1]/16.  Five symbols (~240 ms) sit
+      // well inside the ~1 s fading coherence time, so widening this axis only
+      // averages noise and never smears real fading; it halves the AWGN error
+      // rate near threshold and is neutral on dispersive paths.  The frequency
+      // axis above stays 3-tap on purpose -- widening *that* one averages across
+      // frequency-selective fades and doubles the error rate on a 'poor' path.
+      // Mirrors halcyon/ofdm.py _smooth_pilots exactly (edge-clamped, same taps).
+      const double k5[5] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0};
+      std::vector<cpx> T = Hs;
+      for (int s = 0; s < n_syms; ++s) {
+        for (int p = 0; p < kPilots; ++p) {
+          cpx acc(0.0, 0.0);
+          for (int j = 0; j < 5; ++j) {
+            const int sj = std::max(0, std::min(n_syms - 1, s + j - 2));
+            acc += k5[j] * T[static_cast<size_t>(sj) * kPilots + p];
+          }
+          Hs[static_cast<size_t>(s) * kPilots + p] = acc;
+        }
+      }
+    } else if (n_syms >= 3) {
+      // Short segment (repeated header): three taps, as before.
       std::vector<cpx> T = Hs;
       for (int s = 0; s < n_syms; ++s) {
         const int s0 = std::max(0, s - 1), s2 = std::min(n_syms - 1, s + 1);

@@ -192,9 +192,10 @@ def test_narrow_profile_geometry_and_rate():
 def test_channel_estimator_cost():
     """Pilot interpolation should stay within 1 dB of perfect channel knowledge.
 
-    Linear interpolation from raw pilots costs about 2 dB of EVM; the 3-tap
-    frequency and time average in ``Phy._smooth_pilots`` should hold it near
-    0.5 dB at this S/N.  Without the smoothing this test reads ~2.1 dB.
+    Linear interpolation from raw pilots costs about 2 dB of EVM; the smoothing
+    in ``Phy._smooth_pilots`` -- 3 taps across pilots, 5 across adjacent
+    symbols -- should hold it near 0.4 dB at this S/N.  Without the smoothing
+    this test reads ~2.1 dB.
     """
     rng = np.random.default_rng(3)
     qpsk = np.array([1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j]) / np.sqrt(2)

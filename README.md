@@ -391,11 +391,15 @@ administrations impose 2.7 kHz or tighter limits, and some restrict which emissi
 * OFDM: 12 kHz audio baseband, 512-point FFT, 23.4 Hz spacing, **117 active
   carriers (87 data + 30 comb pilots)**, 64-sample cyclic prefix (5.3 ms),
   48 ms symbols.
-* Channel estimation by 3-tap averaging across pilots and across adjacent
-  symbols, then interpolation. Measured on AWGN the estimate stays within
-  **0.5 dB of perfect CSI**; interpolating straight from raw pilot estimates
-  costs **2.0 dB**, which is where an earlier version of this modem was losing
-  its margin. Covering it is a regression test.
+* Channel estimation by smoothing the pilot estimates -- 3 taps across pilots
+  and 5 across adjacent symbols -- then interpolation. The symbol window is
+  wider than the pilot window on purpose: a block spans 240 ms, far shorter
+  than the channel's coherence time, so the extra time-averaging is free noise
+  reduction, while widening the pilot average would smear frequency-selective
+  fading. Measured on AWGN the estimate stays within **0.4 dB of perfect CSI**;
+  interpolating straight from raw pilot estimates costs **2.0 dB**, which is
+  where an earlier version of this modem was losing its margin. Covering it is
+  a regression test.
 * Systematic LDPC with staircase parity: linear-time encoding, no singular
   parity matrices, sum-product decoding with syndrome early exit. Code graphs
   are grown PEG-style and verified **4-cycle-free**.
