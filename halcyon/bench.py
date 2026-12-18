@@ -125,7 +125,15 @@ def measure_thresholds(
         # the whole window above where they work and recorded +5 dB for a rung
         # that decodes at -4 dB: the measured value was simply the bottom of a
         # sweep that never reached the interesting region.
-        for snr in np.arange(m.snr_channel - half, m.snr_channel + half + 1e-9, step):
+        #
+        # The grid is pinned to multiples of `step` instead of re-centring on the
+        # inherited table value: re-centring quantized the same true threshold
+        # onto alternating half-dB phases, so each campaign walked the recorded
+        # number by a grid step with no physical change (measured: all six compact
+        # rungs moved exactly one step in the latest re-measurement, while r2's
+        # FER at its old -7.5 dB operating point held at 0.03 +- 0.02).
+        start = float(np.ceil((m.snr_channel - half) / step)) * step
+        for snr in np.arange(start, m.snr_channel + half + 1e-9, step):
             fer, hdr, rep = block_fer(modem, idx, float(snr), kind, frames)
             curve.append((float(snr), fer, hdr, rep))
             if thr_true is None and fer <= 0.10:
