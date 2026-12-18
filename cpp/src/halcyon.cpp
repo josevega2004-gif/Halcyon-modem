@@ -801,22 +801,32 @@ struct Modem::Impl {
     double mag = 0.0;
   };
 
-  // Profile-only matched filter: |c[k]| = |sum_n y[n+k] conj(pat[n])| for every
-  // valid k, with no inner search for the peak.
-  static std::vector<double> matched_profile(const std::vector<cpx>& y, const std::vector<cpx>& pat) {
-    const int n = next_pow2(static_cast<int>(y.size()) + static_cast<int>(pat.size()));
-    std::vector<cpx> P(n, cpx(0.0, 0.0)), Y(n, cpx(0.0, 0.0)), C(n);
+  // conj(FFT(zero-padded pat)) at transform length n.  A sweep correlates the
+  // same preamble pattern at every carrier offset, so this transform is fixed
+  // for the whole sweep: computing it once and reusing it drops one of the
+  // three FFTs each offset would otherwise pay, with a bit-identical profile.
+  static std::vector<cpx> conj_fft(const std::vector<cpx>& pat, int n) {
+    std::vector<cpx> P(n, cpx(0.0, 0.0));
     for (size_t i = 0; i < pat.size(); ++i) P[i] = pat[i];
     fft(P, false);
     for (auto& v : P) v = std::conj(v);
+    return P;
+  }
+
+  // Matched-filter profile |c[k]| = |sum_n y[n+k] conj(pat[n])| for every valid
+  // k, given the pattern's precomputed conj_fft.  y is zero-padded to the same
+  // length as the pattern transform, as scipy's fftconvolve: an FFT of exactly
+  // the signal's length would be circular, and the preamble's tail would wrap
+  // round onto the window's first lags -- precisely where the start lives.
+  static std::vector<double> profile_from(const std::vector<cpx>& y, const std::vector<cpx>& Ppat,
+                                          int np) {
+    const int n = static_cast<int>(Ppat.size());
+    std::vector<cpx> Y(n, cpx(0.0, 0.0)), C(n);
     for (size_t i = 0; i < y.size(); ++i) Y[i] = y[i];
-    // Zero-padded, as scipy's fftconvolve: an FFT of exactly the signal's
-    // length would be circular, and the preamble's tail would wrap round onto
-    // the window's first lags -- which is precisely where the start lives.
     fft(Y, false);
-    for (int i = 0; i < n; ++i) C[i] = Y[i] * P[i];
+    for (int i = 0; i < n; ++i) C[i] = Y[i] * Ppat[i];
     fft(C, true);
-    const int limit = static_cast<int>(y.size()) - static_cast<int>(pat.size()) + 1;
+    const int limit = static_cast<int>(y.size()) - np + 1;
     std::vector<double> prof(static_cast<size_t>(std::max(0, limit)), 0.0);
     for (int i = 0; i < limit; ++i) prof[static_cast<size_t>(i)] = std::abs(C[i]);
     return prof;
@@ -1014,6 +1024,9 @@ struct Modem::Impl {
     const std::vector<cpx> lead(rx.begin(), rx.begin() + wend);
     double best_m = -1.0, lead_f = 0.0;
     int lead_at = 0;
+    // The preamble pattern and the transform length are fixed across this
+    // sweep, so its conjugate FFT is hoisted out of the 181-offset loop.
+    const std::vector<cpx> lead_pat = conj_fft(preamble, next_pow2(static_cast<int>(lead.size()) + np));
     for (double f = -90.0; f <= 90.0 + 1e-9; f += 1.0) {
       const double w0 = -2.0 * kPi * f / kFs;
       std::vector<cpx> y(lead.size());
@@ -1023,7 +1036,7 @@ struct Modem::Impl {
         y[i] = lead[i] * r;
         r *= step;
       }
-      const std::vector<double> prof = matched_profile(y, preamble);
+      const std::vector<double> prof = profile_from(y, lead_pat, np);
       for (size_t l = 0; l < prof.size(); ++l)
         if (prof[l] > best_m) {
           best_m = prof[l];
@@ -1099,6 +1112,9 @@ struct Modem::Impl {
     // A profile is periodic in lag at a wrong offset, so per-offset maxima can
     // all miss the real start; the maximum over offsets does not.
     std::vector<double> combined2;
+    // As in the lead sweep: hoist the preamble's conjugate FFT out of the
+    // 181-offset loop (pattern and transform length are fixed here).
+    const std::vector<cpx> fine_pat = conj_fft(preamble, next_pow2(static_cast<int>(seg.size()) + np));
     for (double f = -90.0; f <= 90.0 + 1e-9; f += 1.0) {
       const double w = -2.0 * kPi * f / kFs;
       std::vector<cpx> y(seg.size());
@@ -1108,7 +1124,7 @@ struct Modem::Impl {
         y[i] = seg[i] * ph;
         ph *= rot;
       }
-      const std::vector<double> prof = matched_profile(y, preamble);
+      const std::vector<double> prof = profile_from(y, fine_pat, np);
       if (combined2.size() < prof.size()) combined2.resize(prof.size(), 0.0);
       for (size_t l = 0; l < prof.size(); ++l) combined2[l] = std::max(combined2[l], prof[l]);
     }
