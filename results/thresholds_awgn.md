@@ -23,3 +23,9 @@ Geometry bandwidth: **2742 Hz**.
 | 14 | 64QAM 7/8 | 9516 bps | 2742 Hz | 20.0 dB | 14.6 dB | 20.1 dB |
 | 15 | 256QAM 5/6 | 12083 bps | 2742 Hz | 24.0 dB | 17.6 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12889 bps | 2742 Hz | 25.0 dB | 18.3 dB | 25.1 dB |
+| 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.0 dB | 5.8 dB | 15.0 dB |
+
+Rung 17 was measured in its own sweep against the same criterion (6 frames x 6
+blocks): the hr=8 header's convergence wall sits at -8.5 dB, just below the
+payload floor, so the threshold is payload-limited and the header never fails
+first. Under Watterson fading the rung reaches -6 dB (moderate) and -5 dB (poor).

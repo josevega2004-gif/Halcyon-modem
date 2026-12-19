@@ -68,7 +68,7 @@ def main() -> int:
     ladder = modem.phy  # geometry only; rung metadata comes from the console
 
     print("\n== Python transmits, C++ receives ==")
-    for mcs in (0, 4, 9, 16):
+    for mcs in (0, 4, 9, 16, 17):
         path = os.path.join(ROOT, "cpp", "data", "vec", f"py_mcs{mcs:02d}.f32")
         if not os.path.exists(path):
             failures.append(f"missing vector mcs {mcs}")
@@ -83,7 +83,7 @@ def main() -> int:
             failures.append(f"py->c++ mcs {mcs}")
 
     print("\n== C++ transmits, Python receives ==")
-    for mcs in (0, 4, 9, 16):
+    for mcs in (0, 4, 9, 16, 17):
         out = os.path.join(TMP, f"cxx_mcs{mcs:02d}.f32")
         made = run(["tx", "--mcs", str(mcs), "--text", TEXT, "--out", out])
         if made.returncode != 0:
@@ -101,7 +101,7 @@ def main() -> int:
             failures.append(f"c++->py mcs {mcs}")
 
     print("\n== Same samples from both transmitters ==")
-    for mcs in (0, 4, 7, 9, 12, 16):
+    for mcs in (0, 4, 7, 9, 12, 16, 17):
         py_wave, _ = modem.build(TEXT.encode(), mcs)
         out = os.path.join(TMP, f"cmp_mcs{mcs:02d}.f32")
         run(["tx", "--mcs", str(mcs), "--text", TEXT, "--out", out])

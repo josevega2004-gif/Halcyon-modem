@@ -167,3 +167,50 @@ def test_nano_stays_on_its_top_rung_where_it_decodes():
     st = link.run(data)
     assert st.complete
     assert set(st.mcs_used) == {1}, st.mcs_used
+
+
+def test_deep_rung_ladder_reachability():
+    """The appended r8 rung is the wide ladder's bottom, walked not indexed."""
+    from halcyon.frame import (
+        MCS_SUGG_MAX,
+        best_mcs,
+        best_mcs_channel,
+        is_ladder_floor,
+        ladder,
+        step_down,
+        step_up,
+    )
+
+    phy = Phy()
+    order = ladder(phy)
+    assert order[0] == 17  # the deep rung is the most robust mode there is
+    assert order[1] == 0  # then the repetition floor
+    assert order[-1] == 16  # the top rate closes the walk
+    assert step_down(16, phy) == 15
+    assert step_down(1, phy) == 0
+    assert step_down(0, phy) == 17  # the floor hands off below itself
+    assert step_down(17, phy) is None  # nothing deeper: the link gives up
+    assert step_up(17, phy) == 0
+    assert step_up(16, phy) is None
+    assert is_ladder_floor(17, phy)
+    assert not is_ladder_floor(0, phy)  # the r4 floor keeps suggestion-driven climb
+    assert not is_ladder_floor(16, phy)  # the top ordinary rung is not the floor
+
+    # Estimator axis never targets a repetition rung; the channel axis picks
+    # r8 when nothing ordinary clears its margin.
+    assert best_mcs(-20.0, 3.0, phy) != 17
+    assert best_mcs_channel(-4.5, 3.0, phy) == 17
+
+    # The suggestion field is wire-fixed at 4 bits: rungs above its ceiling
+    # are reached by step-down, and producers cap instead of masking.
+    assert MCS_SUGG_MAX == 15
+
+
+def test_compact_ladder_orders_by_threshold_not_index():
+    """The appended convolutional rung sits below its 16-FSK siblings by
+    measured threshold even though its index sorts above them."""
+    from halcyon.frame import ladder
+    from halcyon.ofdm import COMPACT
+
+    # r2, 16FSK 1/4, 16FSK 1/2 V9, 16FSK 1/2, 16FSK 3/4, BPSK 1/4 L2
+    assert ladder(Phy(**COMPACT)) == [0, 1, 5, 2, 3, 4]

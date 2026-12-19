@@ -263,7 +263,7 @@ Python modem: a frame from either end decodes at the other.
 
 ```bash
 make -C cpp                         # builds cpp/build/halcyon-modem
-./cpp/build/halcyon-modem rungs     # the 17 wide rungs
+./cpp/build/halcyon-modem rungs     # the 18 wide rungs
 ./cpp/build/halcyon-modem selftest  # modulate + decode every rung
 ./cpp/build/halcyon-modem tx --mcs 4 --text "test de halcyon k" --out frame.f32
 ./cpp/build/halcyon-modem rx --in frame.f32
@@ -272,7 +272,7 @@ python3 cpp/tests/interop.py        # both directions, sample identity, AWGN
 ```
 
 **Ported:** the wide geometry (2 742 Hz, 117 carriers, 87 data), preamble and
-pilot tracking, sync over ±90 Hz in two stages, all 17 wide rungs including
+pilot tracking, sync over ±90 Hz in two stages, all 18 wide rungs including
 repetition and block multiplication, LDPC encoding and log-domain sum-product
 decoding, Gray QAM to 256QAM with max-log LLRs, header framing with CRC-16,
 interleaving, and the truncated/late-acquisition capture handling.
@@ -441,6 +441,7 @@ From `python -m halcyon.bench --mode thresholds`
 | 14 | 64QAM 7/8 | 9 516 bps | 20.0 dB | 20.1 dB |
 | 15 | 256QAM 5/6 | 12 083 bps | 24.0 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12 889 bps | 25.0 dB | 25.1 dB |
+| 17 | QPSK 1/4 r8 | 113 bps | −8.0 dB | 15.0 dB |
 
 "Channel S/N" is the signal-to-noise ratio in the 2 742 Hz passband; "receiver
 S/N" is what the pilot estimator reports. Rate control compares estimator with
@@ -463,11 +464,16 @@ Then the bottom was rebuilt twice: **repetition rungs** were added (227 bps at
 −3.5 dB), and where a long codeword beats repetition it **replaced** it — the
 plain 4-symbol QPSK ¼ rung and the 2× repeated one are both gone, dominated by
 1 392-bit and 2 784-bit codewords at the same rates, 2.7 and 1.0 dB more
-sensitive. The header now carries five bits of MCS, of which 17 of 32 are used.
+sensitive. The header now carries five bits of MCS, of which 18 of 32 are used.
 
-All 17 rungs come from one sweep with the same ≤ 10 % block-error criterion, so
-`results/thresholds_awgn.md` and this table are the same measurement rather than
-two. Treat the table as ±1 dB: re-running it moves the QPSK rows most.
+The first 17 rungs come from one sweep with the same ≤ 10 % block-error
+criterion, so `results/thresholds_awgn.md` and this table are the same
+measurement rather than two. The eighteenth — **QPSK ¼ r8, 113 bps at −8 dB** —
+was measured in its own sweep against the same criterion: the repetition floor
+doubled, the 2-symbol header goes out eight times, and the convergence wall
+(−8.5 dB, sliding ~2.5 dB per doubling) lands just below the payload floor, so
+the header never becomes the early limiter. Treat the table as ±1 dB:
+re-running it moves the QPSK rows most.
 
 ### Harsh-condition rungs: long codewords, not short bursts
 
@@ -521,7 +527,10 @@ Measured, and worth stating plainly:
   at low S/N and reports about 9 dB while the channel sits at −3.5 to +0.5 dB, so
   `best_mcs` skips both kinds of low rung entirely; the link reaches them by
   stepping down after failures — one rung at a time, and never by falling onto
-  one from an estimate. They are a floor, not a rate-control target.
+  one from an estimate. They are a floor, not a rate-control target. The deep
+  r8 rung below the floor is reached the same way — a hand-off step-down from
+  the floor — and rate control climbs out of it one ladder step per
+  acknowledged window, never on a single noise-loaded estimate.
 * **What it bought, end to end.** At 0 dB channel S/N a 4 000-byte message now
   completes at 228 bps, and at 5 dB at 812 bps with no retransmissions. Before the
   ladder was extended the 0 dB test completed 0 % of messages. It takes 16

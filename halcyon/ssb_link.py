@@ -47,10 +47,14 @@ from .frame import (
     FT_EOT,
     FT_EOT_ACK,
     MAX_BLOCKS,
+    MCS_SUGG_MAX,
     best_mcs,
     chunk_bits,
     header_repeat,
+    is_ladder_floor,
     mcs as mcs_at,
+    step_down,
+    step_up,
     table_for,
 )
 from .modem import Modem
@@ -403,8 +407,13 @@ class SsbArq:
                         st.error = "peer ended the session"
                         return st
                     if attempts >= self.max_attempts:
-                        if self.adaptive and idx > 0:
-                            idx -= 1
+                        # Walk the robustness ladder down: ordinary rungs by
+                        # index, and from the wide floor a hand-off to the
+                        # deep r8 rung appended below it.  None = at the
+                        # bottom of the ladder.
+                        nxt = step_down(idx, self.phy) if self.adaptive else None
+                        if nxt is not None:
+                            idx = nxt
                             st.mcs_changes += 1
                             attempts = 0
                             cap = chunk_bits(self.phy, idx)
@@ -463,10 +472,20 @@ class SsbArq:
                 offset += n * cap
                 seq = (seq + 1) & 0xFF
                 if self.adaptive and st.acks:
-                    suggested = int(np.clip(ack.mcs_sugg, 0, len(table) - 1))
-                    if suggested > idx and idx + 1 < len(table):
-                        idx += 1
-                        st.mcs_changes += 1
+                    if is_ladder_floor(idx, self.phy):
+                        # The deep rung is the ladder bottom and the 4-bit
+                        # suggestion field cannot describe it: climb exactly
+                        # one step per acknowledged window, never skipping on
+                        # the noise-loaded estimate that put us here.
+                        nxt = step_up(idx, self.phy)
+                        if nxt is not None:
+                            idx = nxt
+                            st.mcs_changes += 1
+                    else:
+                        suggested = int(np.clip(ack.mcs_sugg, 0, len(table) - 1))
+                        if suggested > idx and idx + 1 < len(table):
+                            idx += 1
+                            st.mcs_changes += 1
 
             self._seq = seq
             st.bytes_sent = len(data)
@@ -729,12 +748,14 @@ class SsbArq:
     def _send_ack(self, res, blocks_ok: np.ndarray) -> None:
         # Suggest inside this geometry's own ladder, not the 4-bit field's
         # ceiling: a short ladder's top rung is already the best the peer
-        # could use.
+        # could use.  Cap at the field's ceiling too -- masking would alias a
+        # rung the field cannot express onto a low one (17 & 0x0F == 1),
+        # while capping only ever understates the top rung's suggestion.
         suggestion = int(
             np.clip(
                 best_mcs(res.snr_db, self.margin_db, self.phy),
                 0,
-                len(table_for(self.phy)) - 1,
+                min(MCS_SUGG_MAX, len(table_for(self.phy)) - 1),
             )
         )
         # Build under the modem lock: the sender's build_bits and the RX

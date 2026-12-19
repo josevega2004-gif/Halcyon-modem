@@ -207,7 +207,7 @@ def main() -> None:
 
     # Golden waveforms: the Python transmitter's own output, for the C++ receiver.
     payload = b"test de halcyon k"
-    for idx in (0, 4, 9, 16):
+    for idx in (0, 4, 9, 16, 17):
         wave, blocks = modem.build(payload, idx)
         w = np.asarray(wave, np.complex64)
         flat = np.stack([w.real, w.imag], axis=1).astype("<f4").ravel()

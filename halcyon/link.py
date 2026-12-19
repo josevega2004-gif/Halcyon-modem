@@ -12,7 +12,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .frame import best_mcs, chunk_bits, table_for
+from .frame import (
+    MCS_SUGG_MAX,
+    best_mcs,
+    chunk_bits,
+    is_ladder_floor,
+    step_down,
+    step_up,
+    table_for,
+)
 from .modem import Modem
 
 
@@ -100,8 +108,15 @@ class Link:
         one down: compact's rung 0 is two copies of a 12x-stretched codeword, so
         it spends twice the airtime of rung 1 for the same bytes.  One bad report
         at rung 4 used to put the link straight there.
+
+        The walk follows the robustness ladder, not the index: on the wide
+        ladder the repetition floor hands off to the deep r8 rung appended
+        below it, and from that rung the ladder is at its bottom -- this
+        returns the same rung and the run gives up through max_attempts as
+        before.
         """
-        return max(0, mcs_idx - 1)
+        nxt = step_down(mcs_idx, self.modem.phy)
+        return mcs_idx if nxt is None else nxt
 
     def run(self, data: bytes) -> LinkStats:
         phy = self.modem.phy
@@ -153,11 +168,17 @@ class Link:
 
                 st.snr_reports.append(res.snr_db)
                 suggestion = best_mcs(res.snr_db, self.cfg.margin_db, phy)
+                # Cap at the 4-bit field's ceiling: masking would alias a
+                # rung the field cannot express (17 & 0x0F == 1) onto a low
+                # one, while capping only ever understates.
+                sugg_val = min(
+                    suggestion if self.cfg.adaptive else mcs_idx, MCS_SUGG_MAX
+                )
                 ack = self.modem.build_ack(
                     seq,
                     res.blocks_ok,
                     res.snr_db,
-                    suggestion if self.cfg.adaptive else mcs_idx,
+                    sugg_val,
                     data_mcs=mcs_idx,
                 )
                 st.airtime_s += ack.size / fs + self.cfg.turnaround_s
@@ -188,7 +209,15 @@ class Link:
                 probe = False
                 if self.cfg.adaptive and st.snr_reports:
                     new_mcs = best_mcs(st.snr_reports[-1], self.cfg.margin_db, phy)
-                    if new_mcs < mcs_idx:
+                    if is_ladder_floor(mcs_idx, phy):
+                        # On the deep rung its index sorts above every
+                        # ordinary rung, so the comparisons below say nothing
+                        # true: climb one ladder step per clean window and no
+                        # farther -- a noise-loaded estimate must not skip.
+                        new_mcs = step_up(mcs_idx, phy)
+                        if new_mcs is None:
+                            new_mcs = mcs_idx
+                    elif new_mcs < mcs_idx:
                         # One rung at a time on the way down.  The estimator reads
                         # low near the floor, so one reading must not skip several
                         # rungs and land on a mode whose burst costs far more

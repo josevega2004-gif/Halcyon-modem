@@ -172,6 +172,32 @@ MCS_TABLE: tuple[MCS, ...] = (
     # up from here short of a wider band, and 5/6 stays below it because a link
     # should not need the extra decibel when 5/6 already closes.
     MCS(8, 8 / 9, "256QAM 8/9", 25.1, 25.0),
+    # Deep-acquisition rung: the same (696,168) QPSK 1/4 code as the 227 bps
+    # floor, repeated 8x instead of 4x.  The 2-symbol header is short, so
+    # header_repeat follows rep and the header goes out eight times; the
+    # receiver's existing guess list (1,2,4,8) combines all of them.
+    #
+    # Measured (AWGN, 6 frames x 6 blocks, the ladder's own <=10 % criterion):
+    # block FER is zero from -5 down through -8 dB.  At -9 dB the hr=8 header
+    # still decodes 67 % of frames while the rep=8 payload is what fails, and
+    # the convergence sweep puts the header wall at -8.5 dB (the wall slides
+    # ~2.5 dB per doubling: hr=1 ~-1, hr=2 ~-3.5, hr=4 ~-6, hr=8 ~-8.5) --
+    # just below the payload floor, so the header never becomes the early
+    # limiter.  Under Watterson fading the doubled airtime costs ~2-3 dB
+    # (moderate -6 dB, poor -5 dB), and an ACK for this rung inherits its
+    # hr=8 header, so the ARQ loop closes at the floor (9/10 decoded at -8 dB).
+    #
+    # The reported-S/N column reads ~15 dB at the threshold: the pilot
+    # estimator is noise-loaded like the floor's, and reads ~3 dB higher
+    # because the channel sits 3 dB lower.  So this rung is not an estimator
+    # target either -- best_mcs skips repetition rungs -- and the links reach
+    # it by stepping down from the floor (see ladder()/step_down()).
+    #
+    # Appended at index 17 so every existing rung keeps its MCS index (the
+    # mcs field is 5 bits, slots 17-31 spare); an old receiver decodes the
+    # header then rejects the unknown mcs, so this is additive and
+    # wire-compatible.
+    MCS(2, 1 / 4, "QPSK 1/4 r8", 15.0, -8.0, 8),
 )
 
 
@@ -486,6 +512,74 @@ def best_mcs_channel(snr_db: float, margin_db: float = 3.0, phy=None) -> int:
     ]
     best = _highest_rate(candidates, phy)
     return 0 if best is None else best
+
+
+# The header's suggestion field is 4 bits and its layout is fixed by the wire
+# format: rungs above this ceiling can never be *suggested*, and masking one
+# onto the field would alias it (17 & 0x0F == 1).  Producers cap at the
+# ceiling instead; the rung itself is reached by step-down, never by estimate.
+MCS_SUGG_MAX = (1 << dict(HEADER_FIELDS)["mcs_sugg"]) - 1
+
+
+def ladder(phy=None) -> list[int]:
+    """Rung indices ordered from most robust to least robust.
+
+    Index order and robustness order coincide everywhere except where a rung
+    was appended for wire compatibility: the wide ladder's r8 rung is the most
+    robust mode it has but carries the highest index, and the compact ladder's
+    appended convolutional rung (index 5) is more robust than the 16-FSK rungs
+    below it by index.  Sorting on the measured channel threshold
+    (``snr_channel``) recovers the true ladder for every profile; rate control
+    walks it with :func:`step_down` / :func:`step_up` instead of index
+    arithmetic.
+    """
+    table = table_for(phy)
+    return sorted(range(len(table)), key=lambda i: (table[i].snr_channel, i))
+
+
+def step_down(idx: int, phy=None) -> int | None:
+    """The next rung toward more robust, or ``None`` at the bottom.
+
+    On the wide ladder the repetition floor hands off to the deep r8 rung
+    appended below it; from that rung there is nothing deeper, which is where
+    a link gives up.
+    """
+    order = ladder(phy)
+    try:
+        pos = order.index(int(idx))
+    except ValueError:
+        return None
+    return order[pos - 1] if pos > 0 else None
+
+
+def step_up(idx: int, phy=None) -> int | None:
+    """The next rung toward less robust, or ``None`` at the top."""
+    order = ladder(phy)
+    try:
+        pos = order.index(int(idx))
+    except ValueError:
+        return None
+    return order[pos + 1] if pos + 1 < len(order) else None
+
+
+def is_ladder_floor(idx: int, phy=None) -> bool:
+    """True for the bottom rung the 4-bit suggestion field cannot describe.
+
+    That is the wide profile's deep r8 rung: its index sorts above every
+    ordinary rung while its robustness sorts below the floor, so index
+    comparisons say nothing true about it.  Both link implementations climb
+    out of it one :func:`step_up` at a time per acknowledged window rather
+    than skipping on the noise-loaded estimate that put them there.  The wide
+    r4 floor and every narrow bottom rung keep their existing suggestion-
+    driven climb.
+    """
+    table = table_for(phy)
+    return (
+        0 <= idx < len(table)
+        and idx > MCS_SUGG_MAX
+        and table[idx].rep > 1
+        and step_down(idx, phy) is None
+    )
 
 
 def pack_header(**fields) -> np.ndarray:
