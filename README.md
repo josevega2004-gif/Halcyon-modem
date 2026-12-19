@@ -424,23 +424,23 @@ From `python -m halcyon.bench --mode thresholds`
 
 | MCS | mode | raw info rate | channel S/N | receiver S/N |
 |----:|------|--------------:|------------:|-------------:|
-| 0 | QPSK 1/4 r4 | 227 bps | −4.5 dB | 11.9 dB |
-| 1 | QPSK 1/8 L4 | 453 bps | −2.5 dB | 7.8 dB |
-| 2 | QPSK 1/4 L2 | 906 bps | −0.5 dB | 6.4 dB |
-| 3 | QPSK 1/3 | 1 208 bps | 1.5 dB | 5.7 dB |
-| 4 | QPSK 1/2 | 1 812 bps | 3.1 dB | 6.0 dB |
-| 5 | QPSK 3/4 | 2 719 bps | 5.2 dB | 6.9 dB |
-| 6 | QPSK 7/8 | 3 172 bps | 7.5 dB | 8.5 dB |
-| 7 | 16QAM 1/2 | 3 625 bps | 8.1 dB | 8.9 dB |
-| 8 | 16QAM 2/3 | 4 833 bps | 10.8 dB | 11.3 dB |
+| 0 | QPSK 1/4 r4 | 227 bps | −5.0 dB | 11.8 dB |
+| 1 | QPSK 1/8 L4 | 453 bps | −3.0 dB | 7.9 dB |
+| 2 | QPSK 1/4 L2 | 906 bps | 0.0 dB | 5.5 dB |
+| 3 | QPSK 1/3 | 1 208 bps | 1.0 dB | 5.5 dB |
+| 4 | QPSK 1/2 | 1 812 bps | 3.0 dB | 5.8 dB |
+| 5 | QPSK 3/4 | 2 719 bps | 5.0 dB | 6.7 dB |
+| 6 | QPSK 7/8 | 3 172 bps | 7.0 dB | 8.1 dB |
+| 7 | 16QAM 1/2 | 3 625 bps | 8.0 dB | 8.8 dB |
+| 8 | 16QAM 2/3 | 4 833 bps | 10.0 dB | 10.5 dB |
 | 9 | 16QAM 3/4 | 5 438 bps | 12.0 dB | 12.3 dB |
-| 10 | 16QAM 7/8 | 6 344 bps | 13.2 dB | 13.6 dB |
-| 11 | 64QAM 2/3 | 7 250 bps | 16.1 dB | 16.3 dB |
-| 12 | 64QAM 3/4 | 8 156 bps | 16.9 dB | 16.9 dB |
-| 13 | 64QAM 5/6 | 9 062 bps | 18.3 dB | 18.2 dB |
-| 14 | 64QAM 7/8 | 9 516 bps | 19.1 dB | 19.2 dB |
-| 15 | 256QAM 5/6 | 12 083 bps | 24.6 dB | 24.7 dB |
-| 16 | 256QAM 8/9 | 12 889 bps | 25.5 dB | 25.6 dB |
+| 10 | 16QAM 7/8 | 6 344 bps | 13.0 dB | 13.4 dB |
+| 11 | 64QAM 2/3 | 7 250 bps | 16.0 dB | 16.2 dB |
+| 12 | 64QAM 3/4 | 8 156 bps | 17.0 dB | 17.0 dB |
+| 13 | 64QAM 5/6 | 9 062 bps | 18.0 dB | 17.9 dB |
+| 14 | 64QAM 7/8 | 9 516 bps | 20.0 dB | 20.1 dB |
+| 15 | 256QAM 5/6 | 12 083 bps | 24.0 dB | 24.1 dB |
+| 16 | 256QAM 8/9 | 12 889 bps | 25.0 dB | 25.1 dB |
 
 "Channel S/N" is the signal-to-noise ratio in the 2 742 Hz passband; "receiver
 S/N" is what the pilot estimator reports. Rate control compares estimator with
@@ -483,9 +483,9 @@ being spent on repeats.
 
 | mode | codeword | symbols/block | info rate | channel S/N | against the rung it replaced |
 |---|---:|---:|---:|---:|---|
-| QPSK 1/4 L2 | 1 392 b, rate ¼ | 8 | 906 bps | −0.5 | 2.7 dB better than 4-symbol QPSK ¼ at the same rate |
-| QPSK 1/8 L4 | 2 784 b, rate ⅛ | 16 | 453 bps | −2.5 | 1.0 dB better than 2× repetition at the same rate |
-| QPSK 1/4 r4 | 696 b × 4 | 16 | 227 bps | −4.5 | repetition still wins at this rate |
+| QPSK 1/4 L2 | 1 392 b, rate ¼ | 8 | 906 bps | 0.0 | 2.7 dB better than 4-symbol QPSK ¼ at the same rate |
+| QPSK 1/8 L4 | 2 784 b, rate ⅛ | 16 | 453 bps | −3.0 | 1.0 dB better than 2× repetition at the same rate |
+| QPSK 1/4 r4 | 696 b × 4 | 16 | 227 bps | −5.0 | repetition still wins at this rate |
 
 Measured, and worth stating plainly:
 
@@ -545,9 +545,9 @@ own mode at both candidate points.
 
 | mode | raw rate | block error where a coded rung already works |
 |---|---:|---|
-| 64QAM 7/8 (coded) | 9 516 bps | 0 % at 19.1 dB |
+| 64QAM 7/8 (coded) | 9 516 bps | 0 % at 20.0 dB |
 | 64QAM CRC-only | 10 875 bps | 94 % at 23 dB, 47 % at 24 dB |
-| 256QAM 5/6 (coded) | 12 083 bps | 0 % at 24.6 dB |
+| 256QAM 5/6 (coded) | 12 083 bps | 0 % at 24.0 dB |
 | 256QAM CRC-only | 14 500 bps | 100 % at 28 dB, 67 % at 30 dB |
 
 Uncoded did not merely lose, it never closed: at 256QAM the 256QAM CRC-only rung

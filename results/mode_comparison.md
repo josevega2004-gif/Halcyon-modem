@@ -12,26 +12,26 @@ Mercury's rows are from Rhizomatica's Mercury HF modem at commit [`fc2b88c`](htt
 
 | Profile | Mode | Speed | S/N (2.742 kHz) |
 |---|---:|---:|---:|
-| wide | QPSK 1/4 r4 | 227 bps | -4.5 dB |
-| wide | QPSK 1/8 L4 | 453 bps | -2.5 dB |
-| wide | QPSK 1/4 L2 | 906 bps | -0.5 dB |
-| wide | QPSK 1/3 | 1208 bps | +1.5 dB |
-| wide | QPSK 1/2 | 1812 bps | +3.1 dB |
-| wide | QPSK 3/4 | 2719 bps | +5.2 dB |
-| wide | QPSK 7/8 | 3172 bps | +7.5 dB |
-| wide | 16QAM 1/2 | 3625 bps | +8.1 dB |
-| wide | 16QAM 2/3 | 4833 bps | +10.8 dB |
+| wide | QPSK 1/4 r4 | 227 bps | -5.0 dB |
+| wide | QPSK 1/8 L4 | 453 bps | -3.0 dB |
+| wide | QPSK 1/4 L2 | 906 bps | 0.0 dB |
+| wide | QPSK 1/3 | 1208 bps | +1.0 dB |
+| wide | QPSK 1/2 | 1812 bps | +3.0 dB |
+| wide | QPSK 3/4 | 2719 bps | +5.0 dB |
+| wide | QPSK 7/8 | 3172 bps | +7.0 dB |
+| wide | 16QAM 1/2 | 3625 bps | +8.0 dB |
+| wide | 16QAM 2/3 | 4833 bps | +10.0 dB |
 | wide | 16QAM 3/4 | 5438 bps | +12.0 dB |
-| wide | 16QAM 7/8 | 6344 bps | +13.2 dB |
-| wide | 64QAM 2/3 | 7250 bps | +16.1 dB |
-| wide | 64QAM 3/4 | 8156 bps | +16.9 dB |
-| wide | 64QAM 5/6 | 9062 bps | +18.3 dB |
-| wide | 64QAM 7/8 | 9516 bps | +19.1 dB |
-| wide | 256QAM 5/6 | 12083 bps | +24.6 dB |
-| wide | 256QAM 8/9 | 12889 bps | +25.5 dB |
-| robust | QPSK 1/3 | 250 bps | -4.9 dB |
-| robust | QPSK 3/4 | 562 bps | -1.4 dB |
-| robust | 16QAM 1/2 | 750 bps | +1.6 dB |
+| wide | 16QAM 7/8 | 6344 bps | +13.0 dB |
+| wide | 64QAM 2/3 | 7250 bps | +16.0 dB |
+| wide | 64QAM 3/4 | 8156 bps | +17.0 dB |
+| wide | 64QAM 5/6 | 9062 bps | +18.0 dB |
+| wide | 64QAM 7/8 | 9516 bps | +20.0 dB |
+| wide | 256QAM 5/6 | 12083 bps | +24.0 dB |
+| wide | 256QAM 8/9 | 12889 bps | +25.0 dB |
+| robust | QPSK 1/3 | 250 bps | -5.9 dB |
+| robust | QPSK 3/4 | 562 bps | -1.9 dB |
+| robust | 16QAM 1/2 | 750 bps | +1.1 dB |
 | compact | 16FSK 1/4 r2 | 10 bps | -14.5 dB |
 | compact | 16FSK 1/4 | 21 bps | -13.0 dB |
 | compact | 16FSK 1/2 | 42 bps | -11.0 dB |

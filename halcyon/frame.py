@@ -144,34 +144,34 @@ MCS_TABLE: tuple[MCS, ...] = (
     # estimator is noise-loaded at low S/N, so rate control never targets these
     # modes from the estimator (see ``best_mcs``); the link steps down into them
     # after failures instead.
-    MCS(2, 1 / 4, "QPSK 1/4 r4", 11.9, -4.5, 4),
-    MCS(2, 1 / 8, "QPSK 1/8 L4", 7.8, -2.5, 1, 4),
-    MCS(2, 1 / 4, "QPSK 1/4 L2", 6.4, -0.5, 1, 2),
-    MCS(2, 1 / 3, "QPSK 1/3", 5.7, 1.5),
-    MCS(2, 1 / 2, "QPSK 1/2", 6.0, 3.1),
-    MCS(2, 3 / 4, "QPSK 3/4", 6.9, 5.2),
+    MCS(2, 1 / 4, "QPSK 1/4 r4", 11.8, -5.0, 4),
+    MCS(2, 1 / 8, "QPSK 1/8 L4", 7.9, -3.0, 1, 4),
+    MCS(2, 1 / 4, "QPSK 1/4 L2", 5.5, 0.0, 1, 2),
+    MCS(2, 1 / 3, "QPSK 1/3", 5.5, 1.0),
+    MCS(2, 1 / 2, "QPSK 1/2", 5.8, 3.0),
+    MCS(2, 3 / 4, "QPSK 3/4", 6.7, 5.0),
     # Fills the 2.5 dB hole between QPSK 3/4 and 16QAM 1/2: the old ladder
     # charged 2.9 dB for 906 bps there, and part of that was the constellation
     # change rather than the rate.  At 7.5 dB this carries 3 172 bps where the
     # old ladder carried 2 719.
-    MCS(2, 7 / 8, "QPSK 7/8", 8.5, 7.5),
-    MCS(4, 1 / 2, "16QAM 1/2", 8.9, 8.1),
-    MCS(4, 2 / 3, "16QAM 2/3", 11.3, 10.8),
+    MCS(2, 7 / 8, "QPSK 7/8", 8.1, 7.0),
+    MCS(4, 1 / 2, "16QAM 1/2", 8.8, 8.0),
+    MCS(4, 2 / 3, "16QAM 2/3", 10.5, 10.0),
     MCS(4, 3 / 4, "16QAM 3/4", 12.3, 12.0),
-    MCS(4, 7 / 8, "16QAM 7/8", 13.6, 13.2),
-    MCS(6, 2 / 3, "64QAM 2/3", 16.3, 16.1),
-    MCS(6, 3 / 4, "64QAM 3/4", 16.9, 16.9),
+    MCS(4, 7 / 8, "16QAM 7/8", 13.4, 13.0),
+    MCS(6, 2 / 3, "64QAM 2/3", 16.2, 16.0),
+    MCS(6, 3 / 4, "64QAM 3/4", 17.0, 17.0),
     # Replaces 256QAM 2/3, which bought +1.6 % rate over 64QAM 7/8 for a whole
     # decibel -- it was never on the frontier.  This sits in the 2.2 dB gap
     # between 64QAM 3/4 and 64QAM 7/8 instead.
-    MCS(6, 5 / 6, "64QAM 5/6", 18.2, 18.3),
-    MCS(6, 7 / 8, "64QAM 7/8", 19.2, 19.1),
-    MCS(8, 5 / 6, "256QAM 5/6", 24.7, 24.6),
+    MCS(6, 5 / 6, "64QAM 5/6", 17.9, 18.0),
+    MCS(6, 7 / 8, "64QAM 7/8", 20.1, 20.0),
+    MCS(8, 5 / 6, "256QAM 5/6", 24.1, 24.0),
     # Rate 8/9 at 256QAM extends the ceiling itself: +6.7 % rate (12 889 bps)
     # for about a decibel of signal, measured at 6 frames.  It is the only way
     # up from here short of a wider band, and 5/6 stays below it because a link
     # should not need the extra decibel when 5/6 already closes.
-    MCS(8, 8 / 9, "256QAM 8/9", 25.6, 25.5),
+    MCS(8, 8 / 9, "256QAM 8/9", 25.1, 25.0),
 )
 
 
@@ -186,9 +186,9 @@ MCS_TABLE: tuple[MCS, ...] = (
 # those (n, k) pairs rather than a property of the geometry.  Fix that and they
 # can come back with measured thresholds.
 ROBUST_TABLE: tuple[MCS, ...] = (
-    MCS(2, 1 / 3, "QPSK 1/3", 5.8, 2.0),
-    MCS(2, 3 / 4, "QPSK 3/4", 7.1, 5.5),
-    MCS(4, 1 / 2, "16QAM 1/2", 9.1, 8.5),
+    MCS(2, 1 / 3, "QPSK 1/3", 5.6, 1.0),
+    MCS(2, 3 / 4, "QPSK 3/4", 6.6, 5.0),
+    MCS(4, 1 / 2, "16QAM 1/2", 8.6, 8.0),
 )
 
 def header_repeat(m: MCS, phy) -> int:
