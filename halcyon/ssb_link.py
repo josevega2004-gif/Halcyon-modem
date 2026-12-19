@@ -474,10 +474,12 @@ class SsbArq:
                 if self.adaptive and st.acks:
                     if is_ladder_floor(idx, self.phy):
                         # The deep rung is the ladder bottom and the 4-bit
-                        # suggestion field cannot describe it: climb exactly
-                        # one step per acknowledged window, never skipping on
-                        # the noise-loaded estimate that put us here.
-                        nxt = step_up(idx, self.phy)
+                        # suggestion field cannot describe it: climb one step
+                        # per window decoded first try -- never on a marginal
+                        # window and never skipping on the noise-loaded
+                        # estimate.  Measured, ungated climbs wasted a third
+                        # of the post-handoff frames at -8 dB.
+                        nxt = step_up(idx, self.phy) if attempts == 1 else None
                         if nxt is not None:
                             idx = nxt
                             st.mcs_changes += 1

@@ -529,8 +529,8 @@ Measured, and worth stating plainly:
   stepping down after failures — one rung at a time, and never by falling onto
   one from an estimate. They are a floor, not a rate-control target. The deep
   r8 rung below the floor is reached the same way — a hand-off step-down from
-  the floor — and rate control climbs out of it one ladder step per
-  acknowledged window, never on a single noise-loaded estimate.
+  the floor — and rate control climbs out of it one ladder step per window
+  decoded first try, never on a marginal window or a noise-loaded estimate.
 * **What it bought, end to end.** At 0 dB channel S/N a 4 000-byte message now
   completes at 228 bps, and at 5 dB at 812 bps with no retransmissions. Before the
   ladder was extended the 0 dB test completed 0 % of messages. It takes 16

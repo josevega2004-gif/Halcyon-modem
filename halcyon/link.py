@@ -212,9 +212,14 @@ class Link:
                     if is_ladder_floor(mcs_idx, phy):
                         # On the deep rung its index sorts above every
                         # ordinary rung, so the comparisons below say nothing
-                        # true: climb one ladder step per clean window and no
-                        # farther -- a noise-loaded estimate must not skip.
-                        new_mcs = step_up(mcs_idx, phy)
+                        # true: climb one ladder step per window that was
+                        # comfortable -- decoded first try, no retransmits --
+                        # and no farther.  Measured, ungated climbs wasted a
+                        # third of the post-handoff frames at -8 dB: the
+                        # noise-loaded estimate always reads "improved", so
+                        # a marginal rung is gated on its own success, not on
+                        # the report.
+                        new_mcs = step_up(mcs_idx, phy) if attempts == 1 else None
                         if new_mcs is None:
                             new_mcs = mcs_idx
                     elif new_mcs < mcs_idx:

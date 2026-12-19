@@ -568,10 +568,10 @@ def is_ladder_floor(idx: int, phy=None) -> bool:
     That is the wide profile's deep r8 rung: its index sorts above every
     ordinary rung while its robustness sorts below the floor, so index
     comparisons say nothing true about it.  Both link implementations climb
-    out of it one :func:`step_up` at a time per acknowledged window rather
-    than skipping on the noise-loaded estimate that put them there.  The wide
-    r4 floor and every narrow bottom rung keep their existing suggestion-
-    driven climb.
+    out of it one :func:`step_up` at a time per window decoded first try --
+    never on a marginal window and never skipping on the noise-loaded
+    estimate that put them there.  The wide r4 floor and every narrow
+    bottom rung keep their existing suggestion-driven climb.
     """
     table = table_for(phy)
     return (
