@@ -20,6 +20,17 @@ would close a 4-cycle.  That gives irregular codes with good thresholds for
 short blocks (500-3000 bits) while staying cheap to build.
 
 Decoding is log-domain sum-product with a syndrome-based early exit.
+
+Why not quasi-cyclic, or a richer irregular profile?
+----------------------------------------------------
+Both were considered and dropped.  This family is already irregular where it
+counts -- the PEG-grown ``A`` spreads check degrees over roughly 3 to 26 --
+and the staircase ``D`` is what holds encoding at suffix-XOR linear time,
+which a general QC or a doubly-irregular graph would surrender.  QC's payoff
+is hardware and standards structure a software modem does not cash; a richer
+info-degree profile is a wire break whose short-block gain is unproven and
+likely modest.  Neither clears the wire-compatibility bar, so the uniform
+info weight (``dv``) stays a deliberate choice, not an oversight.
 """
 
 from __future__ import annotations
