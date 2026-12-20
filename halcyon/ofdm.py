@@ -430,16 +430,38 @@ class Phy:
         if seg.size < pre.size:
             return None
         sidx = np.arange(lo, hi)
-        best_fine = (-1.0, 0.0, 0)
+        # CFO-collapsed surface: combined[i] is the strongest correlation at
+        # position i over the whole CFO grid, pos_f[i] the CFO achieving it.
         # Re-search the whole CFO range here.  The coarse winner can belong to
         # a false peak, so its frequency is not a safe starting point.
+        combined = None
+        pos_f = None
         for f in np.arange(-max_cfo_hz, max_cfo_hz + 1e-9, 1.0):
             y = seg * np.exp(-2j * np.pi * f * sidx / self.fs)
             c = np.abs(fftconvolve(y, pre[::-1].conj(), mode="valid"))
-            i = int(np.argmax(c))
-            if c[i] > best_fine[0]:
-                best_fine = (float(c[i]), float(f), i)
-        start = lo + best_fine[2]
+            if combined is None:
+                combined = c.copy()
+                pos_f = np.full(c.size, f)
+            else:
+                m = c > combined
+                combined = np.where(m, c, combined)
+                pos_f = np.where(m, f, pos_f)
+        # Earliest peak wins -- the same rule as the coarse stage, for the
+        # same reason.  The fine stage used to take the global maximum over
+        # this window, and at deep SNR the true preamble peak sits at only
+        # 0.55-1.0x the window maximum (measured at -15 dB), so a noise peak
+        # inside the wide window drags the answer off the true start: at
+        # -14 dB, 9 of 24 frames locked onto noise peaks +400..+1100 samples
+        # away even when the coarse stage had the correct start.  The earliest
+        # peak at least half the window maximum cannot be dragged: the +1
+        # sample autocorrelation sidelobe (0.91x) never precedes the peak that
+        # spawns it.  Measured start recovery at -13/-14/-15 dB: 24/24 with
+        # this rule vs 17/15/10 with the global max; end-to-end rescue rate
+        # through the full chain then matches the true-start genie bound.
+        wmax = float(combined.max())
+        strong = np.nonzero(combined >= 0.5 * wmax)[0]
+        i = int(strong[0]) if strong.size else int(np.argmax(combined))
+        start = lo + i
         # Deliberately *not* refined further.  The matched filter's peak is flat
         # over the guard interval, so ``start`` can land a sample or two either
         # side of the true boundary; measured on the 492 Hz profile at 1 dB the
@@ -447,7 +469,7 @@ class Phy:
         # the alignment does not need to be exact -- what broke those frames was
         # the receiver treating a one-sample overrun as a truncated capture (see
         # ``Modem.receive``).
-        return int(start), float(best_fine[1])
+        return int(start), float(pos_f[i])
 
     def derotate(self, rx: np.ndarray, cfo_hz: float) -> np.ndarray:
         n = np.arange(np.asarray(rx).size)

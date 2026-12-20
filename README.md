@@ -442,7 +442,7 @@ From `python -m halcyon.bench --mode thresholds`
 | 15 | 256QAM 5/6 | 12 083 bps | 24.0 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12 889 bps | 25.0 dB | 25.1 dB |
 | 17 | QPSK 1/4 r8 | 113 bps | −8.0 dB | 15.0 dB |
-| 18 | QPSK 1/4 r16 | 57 bps | −11.0 dB | −11.4 dB |
+| 18 | QPSK 1/4 r16 | 57 bps | −12.0 dB | −12.3 dB |
 
 "Channel S/N" is the signal-to-noise ratio in the 2 742 Hz passband; "receiver
 S/N" is what the pilot estimator reports. Rate control compares estimator with
@@ -476,20 +476,24 @@ doubled, the 2-symbol header goes out eight times, and the convergence wall
 the header never becomes the early limiter. Treat the table as ±1 dB:
 re-running it moves the QPSK rows most.
 
-The nineteenth — **QPSK ¼ r16, 57 bps at −11 dB** — is the one row not from a
+The nineteenth — **QPSK ¼ r16, 57 bps at −12 dB** — is the one row not from a
 plain sweep. It is measured at 200 frames per point (the 6×6 protocol's ±1 dB
 wobble is too coarse this deep) through the receiver's deep-SNR rescue path,
 which runs only after the ordinary per-cell loop has failed, so healthy frames
 never pay for it. The rescue re-estimates the header with one coherent gain
 over the whole repeated window and resolves CFO by correlation over the header
 period, then decodes the payload with the same flat-channel gain — with a
-per-cell retry on dispersive paths. Measured: 6.5 % block FER at −11.0 dB,
-12 % at −11.5, 21.5 % at −12. The reported S/N column finally agrees with the
-channel column here because the rescue estimator is honest: the old per-cell
-estimator reported +25 dB above the channel at this depth, which is one reason
-repetition rungs are never estimator targets. Header acquisition still fails on
-4.5 % of frames at −11.0 dB; genie measurements put up to ~2–3 dB more below
-the floor, with start acquisition — not CFO or coding — as the remaining wall.
+per-cell retry on dispersive paths. Acquisition's fine stage uses the same
+earliest-peak rule as its coarse stage; the global max it replaced let noise
+peaks drag a correct coarse hit onto a false start, and holding the true start
+24/24 at −13/−14/−15 dB is what bought the extra decibel. Measured: 6.0 %
+block FER at −12.0 dB, 2.5 % at −11.5, 14 % at −12.5. The reported S/N column
+finally agrees with the channel column here because the rescue estimator is
+honest: the old per-cell estimator reported +25 dB above the channel at this
+depth, which is one reason repetition rungs are never estimator targets. With
+rescue and the fixed acquisition, the receiver now decodes at the true-start
+genie bound at −13/−14; below −12.5 the wall is header decoding at extreme
+depth (CFO-correlation coherence, LDPC convergence), not start acquisition.
 The C++ port has not yet gained the rescue path, so its deep-SNR capability
 trails this row until it is ported.
 

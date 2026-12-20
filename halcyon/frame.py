@@ -234,18 +234,24 @@ MCS_TABLE: tuple[MCS, ...] = (
     # rescue path integrated into the receiver (modem.py ``_rescue_header``:
     # scalar-G header equalisation + correlation CFO resolved over the ALIAS
     # family, payload scalar-G with a per-cell retry): 9.0 % block FER at
-    # -10.5 dB, 6.5 % at -11.0, 12.0 % at -11.5, 21.5 % at -12.0 -- the
-    # crossing is -11.0 dB, down from -8.5 on the production receiver alone.
-    # Reported S/N at the crossing: -11.4 dB.  The rescue path's scalar-G
+    # -10.5 dB, 6.5 % at -11.0, 12.0 % at -11.5, 21.5 % at -12.0.
+    #
+    # Acquisition's fine stage then got the same earliest-peak rule as its
+    # coarse stage (ofdm.py ``Phy.acquire``): the global max over the wide
+    # fine window let noise peaks drag a correct coarse hit onto a false start
+    # (9 of 24 frames at -14 dB locked +400..+1100 samples away), while the
+    # earliest peak at half the window maximum held the true start 24/24 at
+    # -13/-14/-15 dB.  Re-measured with both: 2.5 % block FER at -11.5 dB,
+    # 6.0 % at -12.0, 14.0 % at -12.5 -- the crossing is -12.0 dB, and the
+    # rescue output now matches the true-start genie bound at -13/-14.  The
+    # remaining wall below -12.5 is header decoding at extreme depth (CFO
+    # correlation coherence and LDPC convergence), not start acquisition.
+    # Reported S/N at the crossing: -12.3 dB.  The rescue path's scalar-G
     # estimator reads the channel honestly; the old reported number (16.7 at
     # -8.5) was the per-cell estimator's noise inflation, which is why rate
     # control never targets repetition rungs from the estimate axis.  Eb/N0
-    # at the crossing: 5.8 dB in the 2 742 Hz band.  Header acquisition still
-    # fails on 4.5 % of frames at -11.0; genie CFO+start measurements (r32:
-    # 24/24 headers decoded at -14 dB with the true start) put up to ~2-3 dB
-    # more below this floor, and the remaining wall is start acquisition, not
-    # CFO or coding.
-    MCS(2, 1 / 4, "QPSK 1/4 r16", -11.4, -11.0, 16),
+    # at the crossing: 4.8 dB in the 2 742 Hz band.
+    MCS(2, 1 / 4, "QPSK 1/4 r16", -12.3, -12.0, 16),
 )
 
 

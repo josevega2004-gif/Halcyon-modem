@@ -92,6 +92,25 @@ def test_deep_r16_decodes_through_rescue():
         assert res.payload == data, f"seed {seed}: payload mismatch"
 
 
+def test_acquire_holds_start_at_deep_snr():
+    """Acquisition's fine stage used to take the global maximum over a wide
+    window.  At -13 dB and deeper the true preamble peak sits at only
+    0.55-1.0x the window maximum, so noise peaks inside the window dragged
+    the estimate off the true start (9 of 24 frames at -14 dB locked onto
+    noise +400..+1100 samples away) even when the coarse stage had it right.
+    The earliest-peak-at-half-maximum rule holds the true start: within
+    +-2 samples on every fixed seed at -13 dB."""
+    r16 = next(i for i, m in enumerate(MCS_TABLE) if "r16" in m.label)
+    for seed in range(9100, 9108):
+        rng = np.random.default_rng(seed)
+        cap = chunk_bits(PHY, r16)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, r16, seq=7)
+        rx = fast_channel(tx, snr_db=-13.0, seed=5000 + seed)
+        start, _ = PHY.acquire(rx)
+        assert start is not None and abs(start) <= 2, f"seed {seed}: start {start}"
+
+
 def test_rescue_never_fires_on_healthy_frames(monkeypatch):
     """The rescue path is a fallback, never the primary: a healthy frame must
     decode through the production loop without it ever being called."""

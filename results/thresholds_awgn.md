@@ -24,7 +24,7 @@ Geometry bandwidth: **2742 Hz**.
 | 15 | 256QAM 5/6 | 12083 bps | 2742 Hz | 24.0 dB | 17.6 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12889 bps | 2742 Hz | 25.0 dB | 18.3 dB | 25.1 dB |
 | 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.0 dB | 5.8 dB | 15.0 dB |
-| 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -11.0 dB | 5.8 dB | -11.4 dB |
+| 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -12.0 dB | 4.8 dB | -12.3 dB |
 
 Rung 17 was measured in its own sweep against the same criterion (6 frames x 6
 blocks): the hr=8 header's convergence wall sits at -8.5 dB, just below the
@@ -34,23 +34,39 @@ first. Under Watterson fading the rung reaches -6 dB (moderate) and -5 dB (poor)
 Rung 18 (r16) was measured under the stricter protocol the reviews demanded:
 200 frames per point, through the integrated receiver including the deep-SNR
 rescue path (`modem.py::_rescue_header`, which runs only after the ordinary
-per-cell header loop has failed). Block FER against the 10 % crossing:
+per-cell header loop has failed). Block FER against the 10 % crossing, before
+and after the acquisition fine-stage fix:
 
+    rescue path only (fine stage = global max):
     -10.5 dB   FER  9.0 %   (header 98.5 %, full payload 91.0 %)
-    -11.0 dB   FER  6.5 %   (header 95.5 %, full payload 93.5 %)  <- crossing
+    -11.0 dB   FER  6.5 %   (header 95.5 %, full payload 93.5 %)
     -11.5 dB   FER 12.0 %
     -12.0 dB   FER 21.5 %
 
-Reported S/N at the crossing: -11.4 dB (median over the 39 decoded frames at
--11.0). The rescue path's scalar-G estimator reads the channel honestly; the
+    rescue path + earliest-peak fine stage (current):
+    -11.5 dB   FER  2.5 %   (header 100.0 %, full payload 97.5 %)
+    -12.0 dB   FER  6.0 %   (header 98.0 %, full payload 94.0 %)  <- crossing
+    -12.5 dB   FER 14.0 %   (header 95.5 %, full payload 86.0 %)
+    -13.0 dB   FER 28.0 %   (header 88.0 %, full payload 72.0 %)
+    -13.5 dB   FER 42.0 %
+    -14.0 dB   FER 67.5 %   (header 55.5 %, full payload 32.5 %)
+
+Reported S/N at the crossing: -12.3 dB (median over the 37 decoded frames at
+-12.0). The rescue path's scalar-G estimator reads the channel honestly; the
 old per-cell number for this rung (16.7 at a -8.5 threshold) was that
 estimator's noise inflation, which is why rate control never targets
 repetition rungs from the estimate axis.
 
-The remaining wall is start acquisition, not CFO or coding: every frame lost
-at -11.5/-12 loses its header acquisition, and every rescued frame decodes its
-payload completely. Genie runs (true start, true CFO) decode the r16 header
-23/24 at -13 dB and 19/24 at -14 dB, where `acquire`'s start is correct only
-19/24 and 15/24 times -- up to ~2-3 dB more sits below this floor behind a
-better start detector. The C++ port has not yet gained the rescue path, so its
+The acquisition fine stage used to take the global maximum over a window
+[-3, +4] symbols around the coarse hit. At depth the true preamble peak sits
+at only 0.55-1.0x the window maximum, so noise peaks inside the window dragged
+correct coarse hits onto false starts (start recovery 17/15/10 at
+-13/-14/-15 dB). The fine stage now takes the earliest peak at least half the
+window maximum -- the rule its coarse stage already used -- which held the
+true start 24/24 at all three depths, and end-to-end rescue then matched the
+true-start genie bound at -13/-14. Below -12.5 the remaining wall is header
+decoding at extreme depth: at -14 the genie (true start, true CFO) decodes
+only ~55-88 % of headers depending on the frame sample, i.e. CFO-correlation
+coherence and LDPC convergence, not acquisition, are what is left. The C++
+port has not yet gained the rescue path or the fine-stage rule, so its
 deep-SNR capability trails this row until it is ported.
