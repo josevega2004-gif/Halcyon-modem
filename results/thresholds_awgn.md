@@ -24,9 +24,9 @@ Geometry bandwidth: **2742 Hz**.
 | 15 | 256QAM 5/6 | 12083 bps | 2742 Hz | 24.0 dB | 17.6 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12889 bps | 2742 Hz | 25.0 dB | 18.3 dB | 25.1 dB |
 | 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.5 dB | 5.3 dB | -7.8 dB |
-| 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -12.0 dB | 4.8 dB | -12.3 dB |
-| 19 | QPSK 1/4 r32 | 28 bps | 2742 Hz | -15.0 dB | 4.9 dB | -15.3 dB |
-| 20 | QPSK 1/4 r64 | 14 bps | 2742 Hz | -18.0 dB | 4.9 dB | -18.7 dB |
+| 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -13.0 dB | 3.8 dB | -12.8 dB |
+| 19 | QPSK 1/4 r32 | 28 bps | 2742 Hz | -16.0 dB | 3.9 dB | -16.0 dB |
+| 20 | QPSK 1/4 r64 | 14 bps | 2742 Hz | -19.0 dB | 3.9 dB | -19.8 dB |
 
 Rung 17 (r8) was measured in its own sweep against the same criterion
 (6 frames x 6 blocks): the hr=8 header's convergence wall sat at -8.5 dB, just
@@ -81,6 +81,22 @@ old per-cell number for this rung (16.7 at a -8.5 threshold) was that
 estimator's noise inflation, which is why rate control never targets
 repetition rungs from the estimate axis.
 
+The floor then moved again with the sub-window phase tracker (see the
+tracker section below).  200-frame re-measurement, same receiver plus the
+tracker:
+
+    -12.0 dB   FER  0.5 %
+    -12.5 dB   FER  3.0 %
+    -13.0 dB   FER  8.0 %   <- crossing
+    -13.5 dB   FER 16.5 %
+    -14.0 dB   FER 38.0 %
+
+Reported S/N at the new crossing: -12.8 dB (median); Eb/N0 3.8 dB in the
+2742 Hz band.  The 4-block r16 frame at -12 dB -- the shape the old "shared
+limitation" paragraph below could not decode -- went from 67 % FER to 0 %
+(30/30 frames), because the residual CFO drift across a ~12 s window is
+exactly what the tracker fits and removes.
+
 The acquisition fine stage used to take the global maximum over a window
 [-3, +4] symbols around the coarse hit. At depth the true preamble peak sits
 at only 0.55-1.0x the window maximum, so noise peaks inside the window dragged
@@ -96,10 +112,12 @@ receiver now carries the same rescue path and the same acquisition rule
 (ported after this row was written).  Parity measured at the 1-block ladder
 shape: r16 bench FER 4.0 % at -12 dB (100 frames) vs Python's 6.0 %;
 identical payloads on single-frame interop at r16 -11.5 and -12 with +30 Hz
-CFO, r32 -14 and r64 -18.  Shared limitation, both stacks: multi-block deep
-frames (the C++ bench's default 4-block shape) degrade badly, because the
-flat scalar gain cannot track residual CFO drift over a ~14 s window -- the
-ladder's thresholds are 1-block measurements.
+CFO, r32 -14 and r64 -18.  The multi-block limitation recorded here at the
+time (the flat scalar gain cannot track residual CFO drift over a ~14 s
+window) was later fixed by the sub-window phase tracker -- both stacks now
+decode the 4-block r16 frame at -12 dB (Python 0 % FER over 30 frames; the
+C++ bench's default 4-block shape went from 61 % to 2.5 % FER over 40).
+The current parity evidence is the same-IQ comparison (E10) below.
 
 Rungs 19/20 (r32, r64) close the sensitivity campaign. Both were screened at
 60 frames under pre-committed rules (re-add only if <=10 % FER at the rule
@@ -119,9 +137,25 @@ point; screens: 0 % at -12.5 for r32, 5 % at -18 for r64), then measured at
           -18.0 dB  FER  7.0 %   (header 98.5 %, full payload 93.0 %)  <- crossing
           -18.5 dB  FER 10.5 %
 
+Both rungs were then re-measured with the sub-window phase tracker, 200
+frames per point:
+
+    r32:  -14.0 dB  FER  0.0 %
+          -14.5 dB  FER  0.0 %   (zero errors over 400 frames)
+          -15.0 dB  FER  1.5 %
+          -15.5 dB  FER  3.5 %
+          -16.0 dB  FER  5.5 %   <- crossing
+          -16.5 dB  FER 21.0 %
+    r64:  -17.5 dB  FER  2.0 %
+          -18.0 dB  FER  3.0 %
+          -18.5 dB  FER  4.0 %
+          -19.0 dB  FER  5.0 %   <- crossing
+          -19.5 dB  FER 17.0 %
+
 The doubling rule held to the bottom of the ladder: -8.5 -> -12.0 -> -15.0 ->
--18.0 dB, ~3 dB per doubling of the same (696, 168) codeword, no new code.
-Reported S/N at the crossings reads 0.3-0.7 dB below the channel S/N: at
+-18.0 dB before the tracker, and -8.5 -> -13.0 -> -16.0 -> -19.0 dB with it
+(~3 dB per doubling of the same (696, 168) codeword, no new code).
+Reported S/N at the crossings reads 0.0-0.8 dB below the channel S/N: at
 these depths the scalar-G estimator's pilot residual is noise-dominated and
 reads slightly low, which is conservative for link budgets. Airtime is the
 cost: r32 frames run ~9.4 s and r64 ~18.8 s, so both are step-down rungs
@@ -159,3 +193,100 @@ gain -- consistent with the genie bound (true start, true CFO, still only
 ~55-88 % of headers decode at -14).  A protograph redesign was explicitly
 out of scope for this campaign; the same LLR-quality evidence says a
 stronger code alone would not move the -12/-15/-18 floors either.
+
+## Sub-window phase tracker (extension 2): per-symbol rejected, sub-window adopted
+
+The multi-block limitation above had a single-frame sibling: even 1-block deep
+frames pay for residual CFO drift across the ~14 s scalar-G window.  Two
+trackers were prototyped and measured before either touched the tree.
+
+**E8 -- per-symbol pilot phase tracker: REJECTED.**  Derotate each symbol by
+the measured lag-1 pilot phase step.  At r16 -13 FER went 30 % -> 98 %: the
+per-pilot phase estimate at this depth is noise-dominated (true residual drift
+measured at ~0.2 Hz against a lag-1 phase step of ~0.07 rad), so the tracker
+integrates uniform noise into a random frequency ramp that destroys the
+coherent integration it was meant to protect.
+
+**E9 -- sub-window slope fit: ADOPTED.**  Split the window into W = min(16,
+n//8) sub-windows of >= 8 symbols, take one |H|-weighted flat gain per
+sub-window, unwrap the pilot phases, fit a straight line through them
+(least squares on time), and derotate every symbol by the fitted slope.
+Garbage fits (|slope| beyond the pilot Nyquist limit) fall back to the flat
+gain.  Every measured point improved:
+
+    r16 -13.0   FER 30 % -> 10 %      r16 -13.5   48 % -> 18 %
+    r16 -14.0   FER 77 % -> 47 %      4-block r16 -12   66.7 % -> 0 % (30/30)
+    r32 -15.0   3.3 % -> 1.7 %        r64 -18.0   5.0 % -> 3.3 %
+    r64 -18.5  11.7 % -> 3.3 %
+
+The pre-committed adoption rule (>= 5 pp at >= 2 points) was cleared many
+times over; cost ~1.2x wall clock on the rescue path.  Adopted in
+`halcyon/ofdm.py::Phy.demodulate_scalar` (vectorized reshape gain averaging,
+mathematically identical to the prototype) and ported to C++
+`Impl::demodulate_scalar` (np.unwrap semantics, unweighted time centroid,
+|H|-weighted slope, pilot-Nyquist clamp).  Both stacks pass the 21-case C++
+selftest, the 5-case deep interop (including the 4-block r16 -12 shape) and
+the full test suite.
+
+## False-alarm program (post-advisor): PASS, all pre-committed criteria
+
+Noise-only and wrong-signal inputs through the production receiver, criteria
+committed before the runs:
+
+- **Payload false deliveries: 0** in Python N=1000 and C++ N=1500 r64-length
+  noise-only windows (expected <= 0.4 header hits by the 2^-16 CRC; the
+  3/N bound covers deliveries), 0 in 40 wrong-rung signals, 0 in 30
+  truncated frames.
+- **Structural lock on noise: 100 % -- by design.**  The unverified-start
+  fallback exists so a real frame is never missed; the CRCs are the gates,
+  and no gate opened.
+- **CPU: within budget.**  Python median 3.92 s per r64-length window vs the
+  4.7 s budget; C++ median 4.23 s (mean/tail inflated by machine contention,
+  noted honestly in the run log).
+- **Real capture**: the twente-wide capture window behaves identically
+  (N=200, zero deliveries).
+
+One finding is recorded, not fixed: a frame shifted +5000 samples into a
+noise prefix (mid-capture onset) is missed detection, not false delivery --
+Python acquire anchored on prefix noise (start=3, no decode, 30/30 on its
+seed set) while the C++ receiver found and decoded the true start
+(start=5000, ok=True, same IQ file).  The stacks diverge here; a
+candidate-list / multi-start acquire experiment is the follow-up.  The CRC
+held in every case, so the failure mode is safe (missed, never forged).
+
+## Fading survey (post-advisor): the AWGN floors are the ceiling
+
+The advisors were right that AWGN-only numbers flatter a deep-SNR design.
+60 frames per point through the repo's Watterson presets, each rung at its
+new AWGN threshold:
+
+    good  path (main + 2 ms / -6 dB echo, 0.1 Hz):
+      r16 @ -13.0   FER 93.3 %      r32 @ -16.5   FER 100 %
+      r64 @ -19.0   FER 100 %
+    Harness sanity at the same depths: AWGN r16 @ -13 = 9/10 ok (matches the
+    sweep), good-path mcs7 @ +8 (its AWGN threshold) = 2/10 ok.
+
+The -6 dB echo puts ~6 dB notches across the band; the scalar-G rescue is a
+flat gain and cannot equalise dispersion, and the per-cell retry fires only
+when scalar-G buys zero blocks.  Reading: the -13/-16/-19 dB floors are the
+AWGN sensitivity limit, not operating points -- under multipath the deep rungs
+need operating margin, and a dispersion-aware rescue (per-cell retry on any
+partial block, or per-cell-then-compare) is the flagged follow-up, not a
+shipped change.
+
+## Same-IQ parity (E10) and the bench-harness caveat
+
+The C++ and Python benches disagreed at r64 -19 (C++ 12.7 % FER over 150
+frames vs Python 5.0 % over 200) despite identical noise conventions
+(p * (fs/bandwidth) / 10^(snr/10), sigma = sqrt(noise/2) per real dimension,
+verified side by side).  E10 settles it: 40 identical IQ frames generated by
+the Python harness and fed to both receivers at r64 -19:
+
+    Python 37/40 ok, C++ 37/40 ok, ZERO frame-level mismatches -- both stacks
+    fail on the same 3 frames.
+
+Same-IQ comparison is the gold-standard parity evidence: the receivers agree
+frame for frame, and the bench gap is harness sampling variance (the C++ bench
+reuses one payload pattern with its own mt19937 stream; Python draws fresh
+random payloads per frame).  The same-IQ decode rate (92.5 %) matches the
+Python sweep (95 %), not the C++ bench's own-distribution number.

@@ -352,7 +352,7 @@ class Phy:
 
     def demodulate_scalar(self, rx: np.ndarray, n_syms: int) -> tuple[np.ndarray, float, float]:
         """Return (equalised data symbols (S,n_data), noise var, SNR dB) with
-        ONE complex gain for the whole window.
+        ONE complex gain for the whole window, plus a sub-window phase fit.
 
         The deep-SNR rescue path's equaliser.  A single gain is the coherent
         mean of every pilot in the window -- hundreds of observations on a
@@ -365,6 +365,24 @@ class Phy:
         on dispersive paths -- that is what ``demodulate`` is for; this exists
         for the deep fallback, where it moves the r16 rung's floor from
         -8.5 dB to -11 dB (FER 0.10, 200 frames).
+
+        What the flat gain cannot absorb is RESIDUAL CFO drift across a long
+        window: the phase rotates by whole cycles between the first and last
+        symbol, |G| suffers sinc loss, and the tail symbols land at the wrong
+        phase (measured: a 4-block r16 frame at -12 dB lost two thirds of its
+        frames to this).  A per-SYMBOL tracker fails -- at these depths a
+        pilot's phase is effectively uniform noise and the fitted slope goes
+        random, which injects a ramp that destroys every frame (measured:
+        FER 30% -> 98% at -13 dB).  The fix estimates phase where pilot
+        averaging still works: split the window into <=16 sub-windows of >=8
+        symbols, take one flat gain per sub-window (hundreds of pilots, phase
+        noise ~7 deg), least-squares-fit a straight line to the unwrapped
+        sub-window phases, and derotate every symbol by that line before the
+        gain division.  The fit is bounded to the no-wrap limit of one
+        sub-window and collapses to plain flat gain when the estimate is
+        garbage or the window is too short.  Measured (60f, same seeds):
+        r16 -13/-13.5/-14 FER 30/48/77% -> 10/18/47%, 4-block r16 -12 67% ->
+        0%, r64 -18.5 12% -> 3%, no regression anywhere; ~1.2x wall clock.
         """
         rx = np.asarray(rx)
         Y = np.empty((n_syms, self.n_fft), dtype=complex)
@@ -375,11 +393,32 @@ class Phy:
                 continue
             Y[s] = np.fft.fft(seg)
         Hp = Y[:, self.pilots] / self.pilot_syms[None, :]
-        G = Hp.mean()
+        # Residual-CFO slope from sub-window gains (see docstring).  The
+        # splits are exact for every window the modem builds (all are
+        # multiples of 8 symbols down to n=8); anything else keeps flat gain.
+        T = self.sym_len / self.fs
+        W = min(16, max(1, n_syms // 8))
+        df = 0.0
+        if W >= 2 and n_syms % W == 0:
+            per = n_syms // W
+            Hs = Hp[: W * per].reshape(W, -1).mean(axis=1)
+            ts = (np.arange(W) + 0.5) * per * T
+            ph = np.unwrap(np.angle(Hs))
+            wt = np.abs(Hs)
+            tbar = float(ts.mean())
+            pbar = float(np.average(ph, weights=wt))
+            den = float(np.sum(wt * (ts - tbar) ** 2))
+            if den > 0.0:
+                df = float(np.sum(wt * (ts - tbar) * (ph - pbar))) / den
+                lim = np.pi / (per * T)  # one sub-window must stay inside pi
+                df = 0.0 if abs(df) > 2.0 * lim else float(np.clip(df, -lim, lim))
+        rot = np.exp(-1j * df * (np.arange(n_syms) * T))
+        Hpc = Hp * rot[:, None]
+        G = Hpc.mean()
         if abs(G) < 1e-9:
             return np.zeros((n_syms, self.n_data), dtype=complex), 1.0, -40.0
-        X = Y[:, self.data] / G
-        var = max(float(np.mean(np.abs(Hp - G) ** 2)) / float(np.abs(G) ** 2), 1e-12)
+        X = Y[:, self.data] * rot[:, None] / G
+        var = max(float(np.mean(np.abs(Hpc - G) ** 2)) / float(np.abs(G) ** 2), 1e-12)
         post = float(np.mean(np.abs(X) ** 2))
         snr_db = 10.0 * np.log10(max(post / var - 1.0, 1e-4))
         return X, var, snr_db
