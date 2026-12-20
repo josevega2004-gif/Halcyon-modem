@@ -72,6 +72,47 @@ def test_garbage_is_rejected():
     assert not res.header_ok
 
 
+def test_deep_r16_decodes_through_rescue():
+    """r16 at -10.5 dB channel S/N sits below the production per-cell
+    receiver's floor: the header dies on estimation noise there even though
+    the payload's repetition would have carried it.  The deep-SNR rescue path
+    (one coherent gain over the repeated header + correlation CFO resolved
+    over the ALIAS family, then a scalar-G payload with a per-cell retry)
+    must decode it end to end.  Seeds are fixed and measured; 9005 exercises
+    the payload-only retry (the production header passes, the per-cell
+    payload loses blocks)."""
+    r16 = next(i for i, m in enumerate(MCS_TABLE) if "r16" in m.label)
+    for seed in (9000, 9005):
+        rng = np.random.default_rng(seed)
+        cap = chunk_bits(PHY, r16)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, r16, seq=7)
+        res = MODEM.receive(fast_channel(tx, snr_db=-10.5, seed=5000 + seed))
+        assert res.header_ok, f"seed {seed}: header lost"
+        assert res.payload == data, f"seed {seed}: payload mismatch"
+
+
+def test_rescue_never_fires_on_healthy_frames(monkeypatch):
+    """The rescue path is a fallback, never the primary: a healthy frame must
+    decode through the production loop without it ever being called."""
+    import halcyon.modem as modem_mod
+
+    calls = []
+    orig = modem_mod.Modem._rescue_header
+
+    def spy(self, rx, h_off):
+        calls.append(1)
+        return orig(self, rx, h_off)
+
+    monkeypatch.setattr(modem_mod.Modem, "_rescue_header", spy)
+    r16 = next(i for i, m in enumerate(MCS_TABLE) if "r16" in m.label)
+    data = bytes(range(60))
+    tx, _ = MODEM.build(data, r16, seq=3)
+    res = MODEM.receive(fast_channel(tx, snr_db=5.0))
+    assert res.header_ok and res.payload == data
+    assert not calls
+
+
 def test_narrow_profile_loopback():
     """The high-noise profile must frame, sync and decode on its own ladder."""
     from halcyon.frame import ROBUST_TABLE

@@ -284,6 +284,119 @@ class Modem:
             hdr_wave = np.tile(hdr_wave, min_rep)
         return np.concatenate([self.phy.preamble, hdr_wave])
 
+    def _rescue_header(
+        self, rx: np.ndarray, h_off: int
+    ) -> tuple[dict, float, float, int] | None:
+        """Last-resort header decode for a frame the main loop could not read.
+
+        Returns ``(header, delta_hz, snr_db, hr)`` or ``None``.  ``rx`` arrives
+        derotated by the acquisition CFO, so ``delta_hz`` is the *residual*
+        offset to apply on top of it.
+
+        The main loop's per-cell header equaliser is noise-dominated below
+        about -10 dB: with two header symbols per copy there is not enough
+        pilot structure per cell, and at the deep rungs the header is lost
+        even though the payload's repetition would have carried it.  Two
+        changes fix the deep case, both measured on 200-frame AWGN sweeps:
+
+        * ONE coherent gain (``demodulate_scalar``) for the whole window --
+          hundreds of pilot observations instead of one per cell;
+        * CFO from a multi-lag correlation over the header period, resolved
+          on an ALIAS/128 grid with parabolic interpolation, then ranked over
+          the ALIAS ambiguity family by combined-LLR energy.
+
+        Only called once the main loop has failed, so healthy frames never pay
+        for it, and every acceptance is CRC-gated (a false header costs ~2^-16
+        per attempt and the payload's block CRCs backstop it).
+        """
+        phy = self.phy
+        sym_len = phy.sym_len
+        hs = phy.header_syms
+        per = hs * sym_len
+        alias = phy.fs / per
+        code = self.header_code()
+        hdr_bits = HEADER_PAYLOAD_BITS + 16
+        # Deep repeats first: the frames that reach this path are the deep
+        # ones.  Candidates come from the table, so a re-added deep rung is
+        # covered automatically.
+        reps = sorted({header_repeat(m, phy) for m in table_for(phy)}, reverse=True)
+        for hr in reps:
+            span = hs * hr * sym_len
+            if h_off + span > rx.size:
+                if h_off + span - rx.size > 4 * sym_len:
+                    continue
+                rx = np.pad(rx, (0, h_off + span - rx.size))
+            seg = rx[h_off : h_off + span]
+            if hr == 1:
+                # A single copy has no periodicity to correlate against; the
+                # scalar gain alone is the deep-SNR upgrade here.
+                cands = [0.0]
+            else:
+                # C_k = E[s_i conj(s_{i+k*PER})] rotates by exp(-2j pi f k PER/fs)
+                # under a residual offset f: correlate over a +-ALIAS/2 grid.
+                # The correlation is start-invariant within the header (window
+                # shifts cancel in the lag products), so no rescan is needed.
+                kk = np.arange(1, hr)
+                Ck = np.array(
+                    [
+                        np.sum(seg[: span - k * per] * np.conj(seg[k * per :]))
+                        for k in kk
+                    ]
+                )
+                step = alias / 128.0
+                Rs = np.arange(-alias / 2.0, alias / 2.0 + step, step)
+                R = np.abs(
+                    np.array(
+                        [
+                            np.sum(Ck * np.exp(2j * np.pi * f * kk * per / phy.fs))
+                            for f in Rs
+                        ]
+                    )
+                )
+                i = int(R.argmax())
+                delta0 = float(Rs[i])
+                if 0 < i < R.size - 1:
+                    y0, y1, y2 = float(R[i - 1]), float(R[i]), float(R[i + 1])
+                    den = y0 - 2.0 * y1 + y2
+                    if den != 0.0:
+                        delta0 += -0.5 * (y2 - y0) / den * step
+                # The lag-phase cannot tell f from f + m*ALIAS: score the whole
+                # family by combined-LLR energy and decode the top few.
+                scored = []
+                n_off = np.arange(h_off, h_off + span)
+                for m in range(-9, 10):
+                    d = delta0 + m * alias
+                    segd = seg * np.exp(-2j * np.pi * d * n_off / phy.fs)
+                    X, var, _ = phy.demodulate_scalar(segd, hs * hr)
+                    llr = phy.symbols_to_llr(X, 2, var)
+                    e = float(np.mean(np.abs(llr.reshape(hr, -1).sum(axis=0))))
+                    scored.append((e, d))
+                scored.sort(key=lambda t: t[0], reverse=True)
+                cands = [d for _, d in scored[:3]]
+            for d in cands:
+                rxd = phy.derotate(rx, d)
+                X, var, snr = phy.demodulate_scalar(rxd[h_off : h_off + span], hs * hr)
+                llr = phy.symbols_to_llr(X, 2, var)
+                if hr > 1:
+                    llr = llr.reshape(hr, llr.size // hr).sum(axis=0)
+                bits_h, conv, _ = code.decode(llr, max_iter=max(self.max_iter, 60))
+                if not conv:
+                    continue
+                body = bits_h[:hdr_bits]
+                if not np.array_equal(
+                    crc16(body[:HEADER_PAYLOAD_BITS].copy()), body[HEADER_PAYLOAD_BITS:]
+                ):
+                    continue
+                cand = unpack_header(body[:HEADER_PAYLOAD_BITS])
+                if (
+                    cand["version"] != 2
+                    or cand["mcs"] >= len(table_for(phy))
+                    or cand["blocks"] > MAX_BLOCKS
+                ):
+                    continue
+                return cand, d, snr, hr
+        return None
+
     def receive(self, rx: np.ndarray, prior: list | None = None) -> RxResult:
         rx = np.asarray(rx, dtype=complex)
         res = RxResult()
@@ -360,6 +473,18 @@ class Modem:
                 continue
             hdr = cand
             break
+        # Deep-SNR fallback: the per-cell loop above is the right equaliser
+        # everywhere the channel supports it; below the rungs' floors the
+        # header dies on estimation noise, not on the code.  Rescue runs only
+        # here, so ordinary frames never pay for it.
+        rescued = False
+        if hdr is None:
+            resc = self._rescue_header(rx, h_off)
+            if resc is not None:
+                hdr, delta, snr_h, hr = resc
+                rescued = True
+                rx = self.phy.derotate(rx, delta)
+                res.cfo_hz += delta
         if hdr is None:
             return res
         res.header_ok = True
@@ -415,48 +540,94 @@ class Modem:
             res.snr_db = snr_from_tones(E, tones_n) + header_power_db(
                 self.phy, _mode, blocks
             )
-        else:
-            # per_cell: judge each cell by its own |H|^2, so a faded carrier
-            # does not reach the decoder as a confident wrong bit (as in cpp/).
-            X, var, snr = self.phy.demodulate(
-                rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
-            )
-            res.snr_db = snr if np.isfinite(snr) else snr_h
-            llr = self.phy.symbols_to_llr(X, _mode.bps, var)
         n, k = block_sizes(self.phy, res.mcs)
         perm = self.interleaver(blocks, n)
-        flat = np.empty_like(llr)
-        flat[perm] = llr  # undo the transmitter-side permutation
-        info = flat.reshape(blocks, n)
-        if rep > 1:
-            info = info.reshape(blocks, rep, n // rep).sum(axis=1)
-        if prior is not None:
-            # Soft combining: add the stored LLRs from earlier attempts of the
-            # same block. Independent noise looks, so each retransmission adds
-            # about 3 dB of Eb/N0 -- that is how airtime buys sensitivity when
-            # the rate itself is not allowed to fall any further.
-            for b_ in range(min(len(prior), info.shape[0])):
-                p_ = prior[b_]
-                if p_ is not None and getattr(p_, 'size', 0) == info.shape[1]:
-                    info[b_] = info[b_] + p_
-        res.block_llrs = [info[b_].copy() for b_ in range(info.shape[0])]
         code = self.block_code(res.mcs)
-        ok = np.zeros(blocks, dtype=bool)
-        parts: list[np.ndarray] = []
         cap = k - 16
-        for b in range(blocks):
-            if code is None:
-                bits_b = (info[b] < 0).astype(np.uint8)
-                conv_b = True
+
+        def _decode(llr: np.ndarray):
+            """De-permute, combine repetitions and the ARQ prior, decode, CRC."""
+            flat = np.empty_like(llr)
+            flat[perm] = llr  # undo the transmitter-side permutation
+            info = flat.reshape(blocks, n)
+            if rep > 1:
+                info = info.reshape(blocks, rep, n // rep).sum(axis=1)
+            if prior is not None:
+                # Soft combining: add the stored LLRs from earlier attempts of
+                # the same block. Independent noise looks, so each
+                # retransmission adds about 3 dB of Eb/N0 -- that is how
+                # airtime buys sensitivity when the rate itself is not allowed
+                # to fall any further.
+                for b_ in range(min(len(prior), info.shape[0])):
+                    p_ = prior[b_]
+                    if p_ is not None and getattr(p_, 'size', 0) == info.shape[1]:
+                        info[b_] = info[b_] + p_
+            ok = np.zeros(blocks, dtype=bool)
+            parts: list[np.ndarray] = []
+            for b in range(blocks):
+                if code is None:
+                    bits_b = (info[b] < 0).astype(np.uint8)
+                else:
+                    bits_b, _, _ = code.decode(info[b], max_iter=self.max_iter)
+                chunk = bits_b[:cap]
+                crc_bits = bits_b[cap:k]  # CRC-16 sits at the end of the info part
+                if np.array_equal(crc16(chunk.copy()), crc_bits):
+                    ok[b] = True
+                    parts.append(chunk)
+                else:
+                    parts.append(np.zeros(0, dtype=np.uint8))
+            return info, ok, parts
+
+        if _mode.kind != "mfsk":
+            if rescued:
+                # Deep-SNR fallback equaliser: ONE coherent gain over the whole
+                # window (see ``_rescue_header``).  If the flat model buys no
+                # block the path is dispersive rather than deep -- retry the
+                # production per-cell equaliser at the rescued CFO and keep
+                # whichever path decoded more (measured on channel.py's
+                # moderate/poor paths: per-cell recovers what scalar cannot).
+                X, var, snr = self.phy.demodulate_scalar(
+                    rx[p_off : p_off + n_syms * sym_len], n_syms
+                )
+                info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))
+                if not ok.any():
+                    X, var, snr = self.phy.demodulate(
+                        rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
+                    )
+                    info2, ok2, parts2 = _decode(
+                        self.phy.symbols_to_llr(X, _mode.bps, var)
+                    )
+                    if ok2.sum() > ok.sum():
+                        info, ok, parts = info2, ok2, parts2
+                res.snr_db = snr if np.isfinite(snr) else res.snr_db
             else:
-                bits_b, conv_b, _ = code.decode(info[b], max_iter=self.max_iter)
-            chunk = bits_b[:cap]
-            crc_bits = bits_b[cap:k]  # CRC-16 sits at the end of the info part
-            if np.array_equal(crc16(chunk.copy()), crc_bits):
-                ok[b] = True
-                parts.append(chunk)
-            else:
-                parts.append(np.zeros(0, dtype=np.uint8))
+                # per_cell: judge each cell by its own |H|^2, so a faded carrier
+                # does not reach the decoder as a confident wrong bit (as in cpp/).
+                X, var, snr = self.phy.demodulate(
+                    rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
+                )
+                res.snr_db = snr if np.isfinite(snr) else snr_h
+                info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))
+                if ok.sum() < blocks:
+                    # The header decoded but blocks are missing: at these depths
+                    # the per-cell payload equaliser is noise-dominated even when
+                    # the header's repetition carried it.  A partial burst is a
+                    # lost frame downstream (the payload comes up short), so
+                    # take one scalar-G look at the same CFO before writing it
+                    # off -- the same fallback the header rescue uses, CRC-gated
+                    # per block, kept only if it decodes more.
+                    X2, var2, snr2 = self.phy.demodulate_scalar(
+                        rx[p_off : p_off + n_syms * sym_len], n_syms
+                    )
+                    info2, ok2, parts2 = _decode(
+                        self.phy.symbols_to_llr(X2, _mode.bps, var2)
+                    )
+                    if ok2.sum() > ok.sum():
+                        info, ok, parts = info2, ok2, parts2
+                        res.snr_db = snr2 if np.isfinite(snr2) else res.snr_db
+        else:
+            info, ok, parts = _decode(llr)
+        res.block_llrs = [info[b_].copy() for b_ in range(info.shape[0])]
         res.blocks_ok = ok
         res.block_bits = parts
         if parts and any(ok):

@@ -350,6 +350,40 @@ class Phy:
             return X, var * hpow / np.maximum(h2, hpow * 1e-3), snr_db
         return X, var, snr_db
 
+    def demodulate_scalar(self, rx: np.ndarray, n_syms: int) -> tuple[np.ndarray, float, float]:
+        """Return (equalised data symbols (S,n_data), noise var, SNR dB) with
+        ONE complex gain for the whole window.
+
+        The deep-SNR rescue path's equaliser.  A single gain is the coherent
+        mean of every pilot in the window -- hundreds of observations on a
+        repeated header -- and the LLR scale is the pilot-residual variance
+        referred to that gain.  Per-symbol and per-cell estimates are
+        noise-dominated below about -10 dB: measured at -12 dB on AWGN, the
+        per-symbol Hd division leaves ~3.5x the residual of the raw bins, and
+        an r16 header with a genie CFO decodes 18/20 through the window gain
+        against 0/20 through per-symbol Hd.  The flat-channel model is wrong
+        on dispersive paths -- that is what ``demodulate`` is for; this exists
+        for the deep fallback, where it moves the r16 rung's floor from
+        -8.5 dB to -11 dB (FER 0.10, 200 frames).
+        """
+        rx = np.asarray(rx)
+        Y = np.empty((n_syms, self.n_fft), dtype=complex)
+        for s in range(n_syms):
+            seg = rx[s * self.sym_len + self.cp : s * self.sym_len + self.sym_len]
+            if seg.size < self.n_fft:
+                Y[s] = 0.0
+                continue
+            Y[s] = np.fft.fft(seg)
+        Hp = Y[:, self.pilots] / self.pilot_syms[None, :]
+        G = Hp.mean()
+        if abs(G) < 1e-9:
+            return np.zeros((n_syms, self.n_data), dtype=complex), 1.0, -40.0
+        X = Y[:, self.data] / G
+        var = max(float(np.mean(np.abs(Hp - G) ** 2)) / float(np.abs(G) ** 2), 1e-12)
+        post = float(np.mean(np.abs(X) ** 2))
+        snr_db = 10.0 * np.log10(max(post / var - 1.0, 1e-4))
+        return X, var, snr_db
+
     # -------------------------------------------------------------------- sync
     def acquire(
         self,

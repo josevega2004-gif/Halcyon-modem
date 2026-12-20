@@ -230,13 +230,22 @@ MCS_TABLE: tuple[MCS, ...] = (
     # bound every receiver fix is measured against.
     #
     # Threshold measured under the >=200-frames-per-point protocol (the old
-    # 6x6-block sweeps carried a documented +-1 dB wobble): 9.0 % block FER at
-    # -8.5 dB, 22 % at -9.0, 65 % at -10.0; reported S/N 16.7 at the crossing.
-    # Under the same protocol r8 re-measures at -7.5 dB (10.0 % FER), so this
-    # rung's real gain over r8 is +1.0 dB, not the +3 the doubling rule
-    # promises in the energy-limited regime -- the front-end wall above eats
-    # the rest.  Eb/N0 at the crossing: 8.3 dB in the 2 742 Hz band.
-    MCS(2, 1 / 4, "QPSK 1/4 r16", 16.7, -8.5, 16),
+    # 6x6-block sweeps carried a documented +-1 dB wobble).  With the deep-SNR
+    # rescue path integrated into the receiver (modem.py ``_rescue_header``:
+    # scalar-G header equalisation + correlation CFO resolved over the ALIAS
+    # family, payload scalar-G with a per-cell retry): 9.0 % block FER at
+    # -10.5 dB, 6.5 % at -11.0, 12.0 % at -11.5, 21.5 % at -12.0 -- the
+    # crossing is -11.0 dB, down from -8.5 on the production receiver alone.
+    # Reported S/N at the crossing: -11.4 dB.  The rescue path's scalar-G
+    # estimator reads the channel honestly; the old reported number (16.7 at
+    # -8.5) was the per-cell estimator's noise inflation, which is why rate
+    # control never targets repetition rungs from the estimate axis.  Eb/N0
+    # at the crossing: 5.8 dB in the 2 742 Hz band.  Header acquisition still
+    # fails on 4.5 % of frames at -11.0; genie CFO+start measurements (r32:
+    # 24/24 headers decoded at -14 dB with the true start) put up to ~2-3 dB
+    # more below this floor, and the remaining wall is start acquisition, not
+    # CFO or coding.
+    MCS(2, 1 / 4, "QPSK 1/4 r16", -11.4, -11.0, 16),
 )
 
 
