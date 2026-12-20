@@ -795,6 +795,64 @@ struct Modem::Impl {
     return d;
   }
 
+  // Deep-SNR rescue equaliser: ONE complex gain for the whole window -- the
+  // coherent mean of every pilot observation (hundreds on a repeated header)
+  // -- with the LLR scale the pilot-residual variance referred to that gain.
+  // Per-cell and per-symbol estimates are noise-dominated below about -10 dB;
+  // the flat model is wrong on dispersive paths, which is what demodulate()
+  // above is for.  Mirrors halcyon/ofdm.py Phy.demodulate_scalar exactly.
+  struct ScalarDemod {
+    std::vector<cpx> X;  // n_syms * kDataCarriers, symbol-major
+    double var = 1.0;
+    double snr_db = -40.0;
+  };
+
+  ScalarDemod demodulate_scalar(const std::vector<cpx>& rx, int n_syms) const {
+    ScalarDemod d;
+    d.X.assign(static_cast<size_t>(n_syms) * kDataCarriers, cpx(0.0, 0.0));
+    std::vector<cpx> Y(static_cast<size_t>(n_syms) * kFft, cpx(0.0, 0.0));
+    std::vector<cpx> buf(kFft);
+    for (int s = 0; s < n_syms; ++s) {
+      const size_t base = static_cast<size_t>(s) * kSymLen + kCp;
+      if (base + kFft > rx.size()) break;
+      for (int i = 0; i < kFft; ++i) buf[i] = rx[base + i];
+      fft(buf, false);
+      for (int i = 0; i < kFft; ++i) Y[static_cast<size_t>(s) * kFft + i] = buf[i];
+    }
+    // G = mean of Y[pilot]/pilot_sym over every symbol and pilot; no smoothing
+    // (the window is one flat gain by assumption).
+    std::vector<cpx> Hp(static_cast<size_t>(n_syms) * kPilots);
+    cpx g(0.0, 0.0);
+    for (int s = 0; s < n_syms; ++s) {
+      for (int p = 0; p < kPilots; ++p) {
+        Hp[static_cast<size_t>(s) * kPilots + p] =
+            Y[static_cast<size_t>(s) * kFft + pilot_bins[p]] / pilot_syms[p];
+        g += Hp[static_cast<size_t>(s) * kPilots + p];
+      }
+    }
+    const double np = static_cast<double>(std::max(1, n_syms)) * kPilots;
+    g /= np;
+    if (std::abs(g) < 1e-9) return d;  // zeros, var 1, snr -40
+    for (int s = 0; s < n_syms; ++s) {
+      for (int k = 0; k < kDataCarriers; ++k) {
+        d.X[static_cast<size_t>(s) * kDataCarriers + k] =
+            Y[static_cast<size_t>(s) * kFft + data_bins[k]] / g;
+      }
+    }
+    double resid = 0.0;
+    for (int s = 0; s < n_syms; ++s) {
+      for (int p = 0; p < kPilots; ++p) {
+        resid += std::norm(Hp[static_cast<size_t>(s) * kPilots + p] - g);
+      }
+    }
+    d.var = std::max(resid / np / std::norm(g), 1e-12);
+    double post = 0.0;
+    for (const cpx& x : d.X) post += std::norm(x);
+    post /= static_cast<double>(d.X.size());
+    d.snr_db = 10.0 * std::log10(std::max(post / d.var - 1.0, 1e-4));
+    return d;
+  }
+
   struct Acq {
     int start = 0;
     double cfo = 0.0;
@@ -1012,6 +1070,174 @@ struct Modem::Impl {
     return 0;
   }
 
+  // Deep-SNR header rescue.  Mirrors halcyon/modem.py Modem._rescue_header:
+  // hr candidates come from the rung table, deepest first; the CFO from a
+  // multi-lag correlation over the header period, resolved on an ALIAS/128
+  // grid with parabolic interpolation; the ALIAS ambiguity family scored by
+  // combined-LLR energy, top 3 decoded; every acceptance CRC-gated and
+  // field-checked.  rx is already derotated by the acquisition CFO.  Runs
+  // only after the production per-cell loop has failed, so healthy frames
+  // never pay for it.
+  struct RescuedHeader {
+    int ftype = 0;
+    int mcs = 0;
+    int blocks = 0;
+    int payload_bits = 0;
+    int seq = 0;
+    int ack_bitmap = 0;
+    int snr_code = 0;
+    int sugg = 0;
+    double delta = 0.0;
+    double snr_db = -99.0;
+    int hr = 0;
+  };
+
+  bool rescue_header(const std::vector<cpx>& rx, int h_off, RescuedHeader& out) const {
+    const int hs = kHeaderSyms;
+    const int per = hs * kSymLen;
+    const double alias = static_cast<double>(kFs) / per;
+    std::vector<int> reps;
+    for (int r = 0; r < static_cast<int>(rungs.size()); ++r) {
+      const int hr = header_repeat(r);
+      if (std::find(reps.begin(), reps.end(), hr) == reps.end()) reps.push_back(hr);
+    }
+    std::sort(reps.begin(), reps.end(), std::greater<int>());
+    std::vector<cpx> padded(rx);
+    for (int hr : reps) {
+      const int span = hs * hr * kSymLen;
+      if (h_off + span > static_cast<int>(padded.size())) {
+        if (h_off + span - static_cast<int>(padded.size()) > 4 * kSymLen) continue;
+        padded.resize(static_cast<size_t>(h_off + span), cpx(0.0, 0.0));
+      }
+      const std::vector<cpx> seg(padded.begin() + h_off, padded.begin() + h_off + span);
+      std::vector<double> cands;
+      if (hr == 1) {
+        // A single copy has no periodicity to correlate against; the scalar
+        // gain alone is the deep-SNR upgrade here.
+        cands.push_back(0.0);
+      } else {
+        // C_k = E[s_i conj(s_{i+k*PER})] rotates by exp(-2j pi f k PER/fs)
+        // under a residual offset f: correlate over a +-ALIAS/2 grid.  The
+        // correlation is start-invariant within the header (window shifts
+        // cancel in the lag products), so no rescan is needed.
+        const int nlag = hr - 1;
+        std::vector<cpx> Ck(static_cast<size_t>(nlag), cpx(0.0, 0.0));
+        for (int k = 1; k <= nlag; ++k) {
+          cpx acc(0.0, 0.0);
+          for (int i = 0; i + k * per < span; ++i) acc += seg[i] * std::conj(seg[i + k * per]);
+          Ck[static_cast<size_t>(k - 1)] = acc;
+        }
+        const double step = alias / 128.0;
+        std::vector<double> R(129, 0.0);
+        int best_i = 0;
+        double best_r = -1.0;
+        for (int i = 0; i <= 128; ++i) {
+          const double f = -alias / 2.0 + i * step;
+          cpx acc(0.0, 0.0);
+          for (int k = 0; k < nlag; ++k) {
+            const double ph = 2.0 * kPi * f * (k + 1) * per / kFs;
+            acc += Ck[static_cast<size_t>(k)] * cpx(std::cos(ph), std::sin(ph));
+          }
+          R[static_cast<size_t>(i)] = std::abs(acc);
+          if (R[static_cast<size_t>(i)] > best_r) {
+            best_r = R[static_cast<size_t>(i)];
+            best_i = i;
+          }
+        }
+        double delta0 = -alias / 2.0 + best_i * step;
+        if (best_i > 0 && best_i < 128) {
+          const double y0 = R[static_cast<size_t>(best_i - 1)];
+          const double y1 = R[static_cast<size_t>(best_i)];
+          const double y2 = R[static_cast<size_t>(best_i + 1)];
+          const double den = y0 - 2.0 * y1 + y2;
+          if (den != 0.0) delta0 += -0.5 * (y2 - y0) / den * step;
+        }
+        // The lag-phase cannot tell f from f + m*ALIAS: score the whole
+        // family by combined-LLR energy and decode the top few.
+        std::vector<std::pair<double, double>> scored;
+        for (int mm = -9; mm <= 9; ++mm) {
+          const double dd = delta0 + mm * alias;
+          std::vector<cpx> segd(static_cast<size_t>(span));
+          for (int i = 0; i < span; ++i) {
+            const double n = static_cast<double>(h_off + i);
+            const double ph = -2.0 * kPi * dd * n / kFs;
+            segd[static_cast<size_t>(i)] = seg[static_cast<size_t>(i)] * cpx(std::cos(ph), std::sin(ph));
+          }
+          const ScalarDemod sd = demodulate_scalar(segd, hs * hr);
+          const std::vector<double> llr = symbols_to_llr(sd.X, 2, sd.var);
+          const size_t per_llr = llr.size() / static_cast<size_t>(hr);
+          double e = 0.0;
+          for (size_t i = 0; i < per_llr; ++i) {
+            double s = 0.0;
+            for (int r = 0; r < hr; ++r) s += llr[static_cast<size_t>(r) * per_llr + i];
+            e += std::abs(s);
+          }
+          scored.push_back({e / static_cast<double>(per_llr), dd});
+        }
+        std::sort(scored.begin(), scored.end(),
+                  [](const std::pair<double, double>& a, const std::pair<double, double>& b) {
+                    return a.first > b.first;
+                  });
+        for (size_t i = 0; i < scored.size() && i < 3; ++i) cands.push_back(scored[i].second);
+      }
+      for (double dd : cands) {
+        const std::vector<cpx> rxd = derotate(padded, dd);
+        const ScalarDemod sd = demodulate_scalar(
+            std::vector<cpx>(rxd.begin() + h_off, rxd.begin() + h_off + span), hs * hr);
+        std::vector<double> llr = symbols_to_llr(sd.X, 2, sd.var);
+        if (hr > 1) {
+          const size_t per_llr = llr.size() / static_cast<size_t>(hr);
+          std::vector<double> summed(per_llr, 0.0);
+          for (int r = 0; r < hr; ++r)
+            for (size_t i = 0; i < per_llr; ++i) summed[i] += llr[static_cast<size_t>(r) * per_llr + i];
+          llr = summed;
+        }
+        std::vector<uint8_t> bits;
+        int iters = 0;
+        if (!header.decode(llr, 60, bits, iters)) continue;
+        if (bits.size() < static_cast<size_t>(kHeaderK)) continue;
+        const std::vector<uint8_t> head(bits.begin(), bits.begin() + kHeaderInfoBits);
+        const std::vector<uint8_t> crc = crc16_bits(
+            std::vector<uint8_t>(head.begin(), head.begin() + kHeaderPayloadBits));
+        bool crc_ok = true;
+        for (int i = 0; i < 16; ++i)
+          if (head[kHeaderPayloadBits + i] != crc[i]) { crc_ok = false; break; }
+        if (!crc_ok) continue;
+        int pos = 0;
+        auto take = [&](int width) {
+          int v = 0;
+          for (int i = 0; i < width; ++i) v = (v << 1) | head[pos + i];
+          pos += width;
+          return v;
+        };
+        const int version = take(2);
+        const int ftype = take(2);
+        const int mcs_hdr = take(5);
+        const int blocks = take(6);
+        const int payload_bits = take(16);
+        const int seq = take(8);
+        const int bitmap = take(12);
+        const int snr_code = take(5);
+        const int sugg = take(4);
+        if (version != 2 || mcs_hdr >= static_cast<int>(rungs.size()) || blocks > kMaxBlocks)
+          continue;
+        out.ftype = ftype;
+        out.mcs = mcs_hdr;
+        out.blocks = blocks;
+        out.payload_bits = payload_bits;
+        out.seq = seq;
+        out.ack_bitmap = bitmap;
+        out.snr_code = snr_code;
+        out.sugg = sugg;
+        out.delta = dd;
+        out.snr_db = sd.snr_db;
+        out.hr = hr;
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool acquire(const std::vector<cpx>& rx, Acq& out, const DecodeConfig& cfg) {
     const int np = static_cast<int>(preamble.size());
     if (static_cast<int>(rx.size()) < np + 8) return false;
@@ -1060,23 +1286,34 @@ struct Modem::Impl {
     // a mid-frame lag on a faded capture (the frame's own tail correlates about
     // as well against the 2-symbol pseudo-random preamble as the preamble
     // does), so the earliest strong lag is chosen below.
+    // The recording must be dense: the true start wins its argmax only on
+    // clean captures, and an argmax-only combined never records it at depth,
+    // so the earliest-peak rule would anchor the fine window on a noise lag
+    // and miss the frame entirely (measured: r32 at -14 dB locked +1145
+    // samples off, r64 at -18 dB +7636).
     double best = -1.0;
     int i0 = 0;
     std::vector<double> combined;
+    const std::vector<cpx> coarse_pat =
+        conj_fft(pred, next_pow2(static_cast<int>(rxd.size()) + static_cast<int>(pred.size())));
     for (double f = -90.0; f <= 90.0 + 1e-9; f += 8.0) {
-      int idx = 0;
+      const double w0 = -2.0 * kPi * f / (kFs / dec);
+      std::vector<cpx> y(rxd.size());
+      cpx r(1.0, 0.0);
+      const cpx step(std::cos(w0), std::sin(w0));
+      for (size_t i = 0; i < rxd.size(); ++i) {
+        y[i] = rxd[i] * r;
+        r *= step;
+      }
+      const std::vector<double> prof =
+          profile_from(y, coarse_pat, static_cast<int>(pred.size()));
+      if (combined.size() < prof.size()) combined.resize(prof.size(), 0.0);
       double mag = -1.0;
-      corr_peak(rxd, pred, kFs / dec, f, idx, mag);
-      if (mag > best) {
-        best = mag;
-        i0 = idx;
+      for (size_t l = 0; l < prof.size(); ++l) {
+        if (prof[l] > combined[l]) combined[l] = prof[l];
+        if (prof[l] > mag) mag = prof[l];
       }
-      if (combined.empty()) {
-        // one value per lag: fill lazily below
-        combined.assign(static_cast<size_t>(idx) + 1, 0.0);
-      }
-      if (idx >= static_cast<int>(combined.size())) combined.resize(static_cast<size_t>(idx) + 1, 0.0);
-      combined[static_cast<size_t>(idx)] = std::max(combined[static_cast<size_t>(idx)], mag);
+      if (mag > best) best = mag;
     }
     if (best <= 0.0) return false;
     // The earliest lag that is at least half as strong as the best, as
@@ -1112,6 +1349,9 @@ struct Modem::Impl {
     // A profile is periodic in lag at a wrong offset, so per-offset maxima can
     // all miss the real start; the maximum over offsets does not.
     std::vector<double> combined2;
+    // Best CFO per position: the unverified-start fallback below reports it,
+    // as the Python fine stage does.
+    std::vector<double> fine_f;
     // As in the lead sweep: hoist the preamble's conjugate FFT out of the
     // 181-offset loop (pattern and transform length are fixed here).
     const std::vector<cpx> fine_pat = conj_fft(preamble, next_pow2(static_cast<int>(seg.size()) + np));
@@ -1125,8 +1365,15 @@ struct Modem::Impl {
         ph *= rot;
       }
       const std::vector<double> prof = profile_from(y, fine_pat, np);
-      if (combined2.size() < prof.size()) combined2.resize(prof.size(), 0.0);
-      for (size_t l = 0; l < prof.size(); ++l) combined2[l] = std::max(combined2[l], prof[l]);
+      if (combined2.size() < prof.size()) {
+        combined2.resize(prof.size(), 0.0);
+        fine_f.resize(prof.size(), 0.0);
+      }
+      for (size_t l = 0; l < prof.size(); ++l)
+        if (prof[l] > combined2[l]) {
+          combined2[l] = prof[l];
+          fine_f[l] = f;
+        }
     }
     std::vector<Acq> cands;
     const int min_gap = 2 * kSymLen;
@@ -1190,6 +1437,24 @@ struct Modem::Impl {
             out = {v.start, v.cfo, cand.second.mag};
             return true;
           }
+        }
+      }
+    }
+    // Nothing verified: at depth the verification itself is the limit -- the
+    // per-cell header LDPC dies on estimation noise, not on the code.  Return
+    // the structural start anyway, the earliest peak at least half the
+    // fine-window maximum (the rule Phy.acquire's fine stage uses), so
+    // receive()'s production loop and the deep-SNR rescue still get the
+    // frame.  The Python receiver's acquire is a pure correlator and behaves
+    // the same way; without this fallback the C++ receiver lost every frame
+    // below about -10 dB at acquisition.
+    double wmax2 = -1.0;
+    for (double v : combined2) wmax2 = std::max(wmax2, v);
+    if (wmax2 > 0.0) {
+      for (size_t l = 0; l < combined2.size(); ++l) {
+        if (combined2[l] >= 0.5 * wmax2) {
+          out = {lo + static_cast<int>(l), fine_f[l], combined2[l]};
+          return true;
         }
       }
     }
@@ -1473,6 +1738,36 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
       break;
     }
   }
+  // Deep-SNR fallback: the per-cell loop above is the right equaliser
+  // everywhere the channel supports it; below the rungs' floors the header
+  // dies on estimation noise, not on the code.  Rescue runs only here, so
+  // ordinary frames never pay for it, and every acceptance is CRC-gated.
+  // Mirrors halcyon/modem.py: the rescue re-derives the CFO over the ALIAS
+  // family and derotates the whole capture by the delta it picks.
+  bool rescued = false;
+  if (!got) {
+    Impl::RescuedHeader rh;
+    if (im.rescue_header(rx, h_off, rh)) {
+      got = true;
+      rescued = true;
+      res.ftype = rh.ftype;
+      res.mcs = rh.mcs;
+      res.blocks = rh.blocks;
+      res.seq = rh.seq;
+      res.ack_bitmap = rh.ack_bitmap;
+      res.snr_reported = static_cast<double>(rh.snr_code) - 8.0;
+      res.mcs_sugg = rh.sugg;
+      res.snr_db = rh.snr_db;
+      res.header_ok = true;
+      hdr_payload_bits = rh.payload_bits;
+      rx = im.derotate(rx, rh.delta);
+      res.cfo_hz += rh.delta;
+      if (debug_on())
+        std::fprintf(stderr,
+                     "[rescue] hr=%d delta=%.2f Hz snr=%.1f mcs=%d blocks=%d\n", rh.hr, rh.delta,
+                     rh.snr_db, rh.mcs, rh.blocks);
+    }
+  }
   if (!got) return res;
   if (res.ftype != 0 || res.blocks == 0) return res;
 
@@ -1489,27 +1784,27 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
     rx.resize(need, cpx(0.0, 0.0));
   }
   std::vector<cpx> seg(rx.begin() + p_off, rx.begin() + need);
-  const Impl::Demod d = im.demodulate(seg, n_syms);
-  res.snr_db = std::isfinite(d.snr_db) ? d.snr_db : res.snr_db;
-  const std::vector<double> llr = decode_cfg_.channel_llr
-                                      ? im.symbols_to_llr(d.X, m.bps, d.var_c)
-                                      : im.symbols_to_llr(d.X, m.bps, d.var);
 
   const std::vector<int> perm = im.perm_for(res.mcs, res.blocks);
-  std::vector<double> flat(llr.size());
-  if (debug_on()) {
-    int pmax = -1;
-    for (int v : perm) pmax = std::max(pmax, v);
-    std::fprintf(stderr,
-                 "[pay] mcs=%d blocks=%d n=%d k=%d rep=%d n_syms=%d llr=%zu perm=%zu perm_max=%d\n",
-                 res.mcs, res.blocks, m.n, m.k, rep, n_syms, llr.size(), perm.size(), pmax);
-  }
-  for (size_t i = 0; i < llr.size() && i < perm.size(); ++i) flat[perm[i]] = llr[i];
-
   const int cap = m.k - 16;
-  std::vector<std::vector<uint8_t>> chunks(res.blocks);
-  std::vector<bool> ok_flags(res.blocks, false);
-  for (int b = 0; b < res.blocks; ++b) {
+
+  // De-interleave + per-block repetition sum + decode + CRC gate for one LLR
+  // source.  The production path and both scalar-G retries share this, so
+  // "keep whichever decoded more" compares like with like.
+  auto decode_blocks = [&](const std::vector<double>& llr) {
+    std::vector<double> flat(llr.size());
+    if (debug_on()) {
+      int pmax = -1;
+      for (int v : perm) pmax = std::max(pmax, v);
+      std::fprintf(stderr,
+                   "[pay] mcs=%d blocks=%d n=%d k=%d rep=%d n_syms=%d llr=%zu perm=%zu perm_max=%d\n",
+                   res.mcs, res.blocks, m.n, m.k, rep, n_syms, llr.size(), perm.size(), pmax);
+    }
+    for (size_t i = 0; i < llr.size() && i < perm.size(); ++i) flat[perm[i]] = llr[i];
+
+    std::vector<std::vector<uint8_t>> chunks(res.blocks);
+    std::vector<bool> ok_flags(res.blocks, false);
+    for (int b = 0; b < res.blocks; ++b) {
     std::vector<double> block_llr(m.n, 0.0);
     if (rep > 1) {
       const int per = m.n / rep;
@@ -1557,13 +1852,68 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
         break;
       }
     }
-    ok_flags[b] = ok;
-    if (ok) chunks[b] = chunk;
+      ok_flags[b] = ok;
+      if (ok) chunks[b] = chunk;
+    }
+    return std::make_pair(ok_flags, chunks);
+  };
+  auto count_ok = [](const std::vector<bool>& v) {
+    return static_cast<int>(std::count(v.begin(), v.end(), true));
+  };
+
+  std::vector<bool> ok_flags;
+  std::vector<std::vector<uint8_t>> chunks;
+  if (rescued) {
+    // Deep-SNR fallback equaliser: ONE coherent gain over the whole window
+    // (see rescue_header).  If the flat model buys no block at all the path
+    // is dispersive rather than deep -- retry the production per-cell
+    // equaliser at the rescued CFO and keep whichever decoded more (measured
+    // on channel.py's moderate/poor paths: per-cell recovers what scalar
+    // cannot).  The reported S/N follows the last equaliser that ran, as in
+    // the Python receiver.
+    const Impl::ScalarDemod sd = im.demodulate_scalar(seg, n_syms);
+    auto best = decode_blocks(im.symbols_to_llr(sd.X, m.bps, sd.var));
+    double snr_now = sd.snr_db;
+    if (count_ok(best.first) == 0) {
+      const Impl::Demod dc = im.demodulate(seg, n_syms);
+      const std::vector<double> llr2 = decode_cfg_.channel_llr
+                                           ? im.symbols_to_llr(dc.X, m.bps, dc.var_c)
+                                           : im.symbols_to_llr(dc.X, m.bps, dc.var);
+      auto alt = decode_blocks(llr2);
+      if (count_ok(alt.first) > count_ok(best.first)) best = std::move(alt);
+      snr_now = dc.snr_db;
+    }
+    ok_flags = std::move(best.first);
+    chunks = std::move(best.second);
+    res.snr_db = std::isfinite(snr_now) ? snr_now : res.snr_db;
+  } else {
+    const Impl::Demod d = im.demodulate(seg, n_syms);
+    res.snr_db = std::isfinite(d.snr_db) ? d.snr_db : res.snr_db;
+    const std::vector<double> llr = decode_cfg_.channel_llr
+                                        ? im.symbols_to_llr(d.X, m.bps, d.var_c)
+                                        : im.symbols_to_llr(d.X, m.bps, d.var);
+    auto best = decode_blocks(llr);
+    if (count_ok(best.first) < res.blocks) {
+      // The header decoded but blocks are missing: at these depths the
+      // per-cell payload equaliser is noise-dominated even when the header's
+      // repetition carried it.  A partial burst is a lost frame downstream
+      // (the payload comes up short), so take one scalar-G look at the same
+      // CFO before writing it off -- CRC-gated per block, kept only if it
+      // decodes more.
+      const Impl::ScalarDemod sd = im.demodulate_scalar(seg, n_syms);
+      auto alt = decode_blocks(im.symbols_to_llr(sd.X, m.bps, sd.var));
+      if (count_ok(alt.first) > count_ok(best.first)) {
+        best = std::move(alt);
+        res.snr_db = std::isfinite(sd.snr_db) ? sd.snr_db : res.snr_db;
+      }
+    }
+    ok_flags = std::move(best.first);
+    chunks = std::move(best.second);
   }
-  res.blocks_ok = ok_flags;
+  res.blocks_ok = std::move(ok_flags);
   // A partial frame is not reassembled: a hole in the middle would silently
   // shift every following bit.  The ARQ layer resends, so report it as failed.
-  res.ok = std::all_of(ok_flags.begin(), ok_flags.end(), [](bool v) { return v; });
+  res.ok = std::all_of(res.blocks_ok.begin(), res.blocks_ok.end(), [](bool v) { return v; });
   if (res.ok) {
     std::vector<uint8_t> all_bits;
     for (const auto& c : chunks) all_bits.insert(all_bits.end(), c.begin(), c.end());

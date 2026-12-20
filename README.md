@@ -499,8 +499,13 @@ depth, which is one reason repetition rungs are never estimator targets. With
 rescue and the fixed acquisition, the receiver now decodes at the true-start
 genie bound at −13/−14; below −12.5 the wall is header decoding at extreme
 depth (CFO-correlation coherence, LDPC convergence), not start acquisition.
-The C++ port has not yet gained the rescue path, so its deep-SNR capability
-trails this row until it is ported.
+The C++ receiver now carries the same rescue path and the same earliest-peak
+acquisition rule; parity is measured at the 1-block ladder shape (r16 bench
+FER 4 % at −12 dB vs Python's 6 %, r32 0 % at −14, and identical payloads on
+single-frame interop at r16 −11.5/−12 with +30 Hz CFO, r32 −14 and r64 −18).
+One limitation is shared by both stacks: multi-block deep frames degrade
+because the flat scalar gain cannot track residual CFO drift over a long
+window — the ladder's thresholds are 1-block measurements.
 
 The twentieth and twenty-first — **QPSK ¼ r32 at −15 dB** and **QPSK ¼ r64 at
 −18 dB** — close the sensitivity campaign: two more doublings of the same

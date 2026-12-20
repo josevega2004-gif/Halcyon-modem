@@ -92,8 +92,14 @@ true-start genie bound at -13/-14. Below -12.5 the remaining wall is header
 decoding at extreme depth: at -14 the genie (true start, true CFO) decodes
 only ~55-88 % of headers depending on the frame sample, i.e. CFO-correlation
 coherence and LDPC convergence, not acquisition, are what is left. The C++
-port has not yet gained the rescue path or the fine-stage rule, so its
-deep-SNR capability trails this row until it is ported.
+receiver now carries the same rescue path and the same acquisition rule
+(ported after this row was written).  Parity measured at the 1-block ladder
+shape: r16 bench FER 4.0 % at -12 dB (100 frames) vs Python's 6.0 %;
+identical payloads on single-frame interop at r16 -11.5 and -12 with +30 Hz
+CFO, r32 -14 and r64 -18.  Shared limitation, both stacks: multi-block deep
+frames (the C++ bench's default 4-block shape) degrade badly, because the
+flat scalar gain cannot track residual CFO drift over a ~14 s window -- the
+ladder's thresholds are 1-block measurements.
 
 Rungs 19/20 (r32, r64) close the sensitivity campaign. Both were screened at
 60 frames under pre-committed rules (re-add only if <=10 % FER at the rule
@@ -120,5 +126,7 @@ these depths the scalar-G estimator's pilot residual is noise-dominated and
 reads slightly low, which is conservative for link budgets. Airtime is the
 cost: r32 frames run ~9.4 s and r64 ~18.8 s, so both are step-down rungs
 reached only after repeated failures. The C++ rung table carries both (21/21
-healthy round-trips); the C++ rescue port is still pending, so C++ deep-SNR
-capability trails until phase 4 lands.
+healthy round-trips), and the C++ receiver now carries the same rescue path:
+single-frame deep interop at r32 -14 and r64 -18 returns the identical
+payload, and the C++ bench reproduces the Python FER at the 1-block shape
+(r32 0.0 % at -14, 60 frames).

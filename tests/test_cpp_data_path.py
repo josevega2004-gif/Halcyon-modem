@@ -41,6 +41,52 @@ def test_selftest_from_a_foreign_directory(tmp_path: Path) -> None:
     assert "21/21" in out.stdout
 
 
+def test_deep_rescue_interop(tmp_path: Path) -> None:
+    """The C++ receiver must reach the same deep floors as Python: frames
+    below the production convergence wall are decoded by the rescue path on
+    both stacks.  Python builds and verifies each capture, writes the IQ
+    (interleaved float32), and C++ must return the identical payload."""
+    import json
+
+    import numpy as np
+
+    from halcyon.channel import make_channel
+    from halcyon.frame import MCS_TABLE, chunk_bits
+    from halcyon.modem import Modem
+    from halcyon.ofdm import Phy
+
+    phy = Phy()
+    modem = Modem(phy)
+    idx_of = {m.label: i for i, m in enumerate(MCS_TABLE)}
+    cases = [
+        # (label, channel S/N, seed, CFO Hz) -- every seed verified to decode
+        # in Python at measurement time; the rescue path is deterministic.
+        ("QPSK 1/4 r16", -11.5, 0, 0.0),   # near the measured r16 floor
+        ("QPSK 1/4 r16", -12.0, 1, 30.0),  # at the threshold, CFO for the
+                                           # rescue family to resolve
+        ("QPSK 1/4 r32", -14.0, 0, 0.0),   # r32's zero-error zone
+        ("QPSK 1/4 r64", -18.0, 0, 0.0),   # r64 at its threshold
+    ]
+    for label, snr, seed, cfo in cases:
+        idx = idx_of[label]
+        rng = np.random.default_rng(1000 + seed)
+        cap = chunk_bits(phy, idx)
+        data = (b"halcyon-deep-interop " * ((cap // 8) // 23 + 1))[: cap // 8]
+        tx, _ = modem.build(data, idx, seq=3)
+        rx = make_channel("awgn", snr, seed=5000 + seed, cfo_hz=cfo,
+                          bandwidth_hz=phy.bandwidth_hz)(tx)
+        py = modem.receive(rx)
+        assert py.ok and py.payload == data, f"python lost {label} at {snr} dB"
+        iq = tmp_path / f"deep_{idx}_{seed}.f32"
+        np.asarray(rx, np.complex64).tofile(iq)
+        out = _run("rx", "--in", str(iq), cwd=tmp_path)
+        assert out.returncode == 0, out.stdout
+        j = json.loads(out.stdout)
+        assert j["ok"] and j["header_ok"], (label, snr, j)
+        assert j["mcs"] == idx and j["seq"] == 3
+        assert j["text"] == data.decode()
+
+
 def test_rungs_from_a_foreign_directory(tmp_path: Path) -> None:
     out = _run("rungs", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
