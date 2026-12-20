@@ -801,7 +801,8 @@ struct Modem::Impl {
 
   // Deep-SNR rescue equaliser: ONE complex gain for the whole window -- the
   // coherent mean of every pilot observation (hundreds on a repeated header)
-  // -- with the LLR scale the pilot-residual variance referred to that gain.
+  // -- after a sub-window straight-line fit removes residual CFO drift, with
+  // the LLR scale the pilot-residual variance referred to that gain.
   // Per-cell and per-symbol estimates are noise-dominated below about -10 dB;
   // the flat model is wrong on dispersive paths, which is what demodulate()
   // above is for.  Mirrors halcyon/ofdm.py Phy.demodulate_scalar exactly.
@@ -823,15 +824,81 @@ struct Modem::Impl {
       fft(buf, false);
       for (int i = 0; i < kFft; ++i) Y[static_cast<size_t>(s) * kFft + i] = buf[i];
     }
-    // G = mean of Y[pilot]/pilot_sym over every symbol and pilot; no smoothing
-    // (the window is one flat gain by assumption).
+    // Residual-CFO tracking (mirrors halcyon/ofdm.py): a per-SYMBOL phase
+    // estimate is uniform noise at these depths, so phase is estimated at the
+    // SUB-WINDOW level, where pilot averaging still works: <=16 sub-windows
+    // of >=8 symbols, one flat gain each, a straight line least-squares fitted
+    // to the unwrapped sub-window phases, every symbol derotated by that line
+    // before the gain division.  The slope is clamped to the no-wrap bound (one
+    // sub-window inside pi radians) and collapses to plain flat gain when the
+    // estimate is garbage or the window is too short / not evenly splittable.
     std::vector<cpx> Hp(static_cast<size_t>(n_syms) * kPilots);
-    cpx g(0.0, 0.0);
     for (int s = 0; s < n_syms; ++s) {
       for (int p = 0; p < kPilots; ++p) {
         Hp[static_cast<size_t>(s) * kPilots + p] =
             Y[static_cast<size_t>(s) * kFft + pilot_bins[p]] / pilot_syms[p];
-        g += Hp[static_cast<size_t>(s) * kPilots + p];
+      }
+    }
+    const double T = static_cast<double>(kSymLen) / kFs;  // seconds per symbol
+    const int W = std::min(16, std::max(1, n_syms / 8));
+    double df = 0.0;  // fitted slope, radians per second
+    if (W >= 2 && n_syms % W == 0) {
+      const int per = n_syms / W;
+      std::vector<cpx> Hs(static_cast<size_t>(W));
+      std::vector<double> ts(static_cast<size_t>(W)), ph(static_cast<size_t>(W)),
+          wt(static_cast<size_t>(W));
+      const double inv = 1.0 / (static_cast<double>(per) * kPilots);
+      double sum_wt = 0.0, sum_wt_ph = 0.0, tsum = 0.0;
+      for (int w = 0; w < W; ++w) {
+        cpx acc(0.0, 0.0);
+        const size_t base = static_cast<size_t>(w * per) * kPilots;
+        for (int i = 0; i < per * kPilots; ++i) acc += Hp[base + i];
+        Hs[w] = acc * inv;
+        ts[w] = (w + 0.5) * per * T;
+        tsum += ts[w];
+        wt[w] = std::abs(Hs[w]);
+        sum_wt += wt[w];
+      }
+      // np.unwrap semantics: fold each phase step beyond +-pi, accumulate.
+      for (int w = 0; w < W; ++w) {
+        double a = std::arg(Hs[w]);
+        if (w > 0) {
+          double step = a - ph[w - 1];
+          while (step > kPi) step -= 2.0 * kPi;
+          while (step < -kPi) step += 2.0 * kPi;
+          a = ph[w - 1] + step;
+        }
+        ph[w] = a;
+        sum_wt_ph += wt[w] * ph[w];
+      }
+      const double tbar = tsum / W;
+      const double pbar = sum_wt > 0.0 ? sum_wt_ph / sum_wt : 0.0;
+      double den = 0.0, num = 0.0;
+      for (int w = 0; w < W; ++w) {
+        den += wt[w] * (ts[w] - tbar) * (ts[w] - tbar);
+        num += wt[w] * (ts[w] - tbar) * (ph[w] - pbar);
+      }
+      if (den > 0.0) {
+        df = num / den;
+        const double lim = kPi / (per * T);
+        if (std::abs(df) > 2.0 * lim) df = 0.0;
+        else df = std::max(-lim, std::min(lim, df));
+      }
+    }
+    // Derotate every symbol by the fitted line, then one flat gain (the
+    // intercept is absorbed by the gain's own phase).
+    std::vector<cpx> rot(static_cast<size_t>(n_syms));
+    for (int s = 0; s < n_syms; ++s) {
+      const double ang = -df * s * T;
+      rot[static_cast<size_t>(s)] = cpx(std::cos(ang), std::sin(ang));
+    }
+    std::vector<cpx> Hpc(static_cast<size_t>(n_syms) * kPilots);
+    cpx g(0.0, 0.0);
+    for (int s = 0; s < n_syms; ++s) {
+      for (int p = 0; p < kPilots; ++p) {
+        Hpc[static_cast<size_t>(s) * kPilots + p] =
+            Hp[static_cast<size_t>(s) * kPilots + p] * rot[static_cast<size_t>(s)];
+        g += Hpc[static_cast<size_t>(s) * kPilots + p];
       }
     }
     const double np = static_cast<double>(std::max(1, n_syms)) * kPilots;
@@ -840,13 +907,13 @@ struct Modem::Impl {
     for (int s = 0; s < n_syms; ++s) {
       for (int k = 0; k < kDataCarriers; ++k) {
         d.X[static_cast<size_t>(s) * kDataCarriers + k] =
-            Y[static_cast<size_t>(s) * kFft + data_bins[k]] / g;
+            Y[static_cast<size_t>(s) * kFft + data_bins[k]] * rot[static_cast<size_t>(s)] / g;
       }
     }
     double resid = 0.0;
     for (int s = 0; s < n_syms; ++s) {
       for (int p = 0; p < kPilots; ++p) {
-        resid += std::norm(Hp[static_cast<size_t>(s) * kPilots + p] - g);
+        resid += std::norm(Hpc[static_cast<size_t>(s) * kPilots + p] - g);
       }
     }
     d.var = std::max(resid / np / std::norm(g), 1e-12);

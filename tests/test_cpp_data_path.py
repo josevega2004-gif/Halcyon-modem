@@ -59,18 +59,23 @@ def test_deep_rescue_interop(tmp_path: Path) -> None:
     modem = Modem(phy)
     idx_of = {m.label: i for i, m in enumerate(MCS_TABLE)}
     cases = [
-        # (label, channel S/N, seed, CFO Hz) -- every seed verified to decode
-        # in Python at measurement time; the rescue path is deterministic.
-        ("QPSK 1/4 r16", -11.5, 0, 0.0),   # near the measured r16 floor
-        ("QPSK 1/4 r16", -12.0, 1, 30.0),  # at the threshold, CFO for the
-                                           # rescue family to resolve
-        ("QPSK 1/4 r32", -14.0, 0, 0.0),   # r32's zero-error zone
-        ("QPSK 1/4 r64", -18.0, 0, 0.0),   # r64 at its threshold
+        # (label, channel S/N, seed, CFO Hz, blocks) -- every seed verified to
+        # decode in Python at measurement time; the rescue path is
+        # deterministic.
+        ("QPSK 1/4 r16", -11.5, 0, 0.0, 1),   # near the measured r16 floor
+        ("QPSK 1/4 r16", -12.0, 1, 30.0, 1),  # at the threshold, CFO for the
+                                              # rescue family to resolve
+        ("QPSK 1/4 r32", -14.0, 0, 0.0, 1),   # r32's zero-error zone
+        ("QPSK 1/4 r64", -18.0, 0, 0.0, 1),   # r64 deep point (threshold -19.0 with the phase tracker)
+        ("QPSK 1/4 r16", -12.0, 0, 0.0, 4),   # multi-block deep frame (r16 threshold -13.0): the
+                                              # long-window scalar-G case the
+                                              # sub-window phase fit fixed
+                                              # (4-block r16 at -12: 67% -> 0%)
     ]
-    for label, snr, seed, cfo in cases:
+    for label, snr, seed, cfo, blocks in cases:
         idx = idx_of[label]
         rng = np.random.default_rng(1000 + seed)
-        cap = chunk_bits(phy, idx)
+        cap = chunk_bits(phy, idx) * blocks
         data = (b"halcyon-deep-interop " * ((cap // 8) // 23 + 1))[: cap // 8]
         tx, _ = modem.build(data, idx, seq=3)
         rx = make_channel("awgn", snr, seed=5000 + seed, cfo_hz=cfo,
