@@ -331,7 +331,11 @@ struct Code {
     // recovered 0-2 blocks per 71-110 waterfall failures (BP failures are
     // median 16 info-bit errors deep).  Leave osd_flips at 0 unless the code
     // construction or the failure regime changes.
-    const int W = (rows + 63) / 64;  // 64-bit words per GF(2) row
+    const int W = (std::max(rows, n) + 63) / 64;  // 64-bit words per GF(2) row;
+    // H carries n columns, B/inv/A carry rows -- the wider of the two packs
+    // every matrix (H was packed by rows alone: at (696,168) that is 9 words
+    // for 696 columns, and the elimination wrote off the end -- heap corruption
+    // the moment osd_flips was raised above its default 0).
     std::vector<uint64_t> H(static_cast<size_t>(rows) * W, 0);
     for (int r = 0; r < rows; ++r) {
       for (int p = row_ptr[r]; p < row_ptr[r + 1]; ++p) {
