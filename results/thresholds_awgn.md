@@ -25,6 +25,8 @@ Geometry bandwidth: **2742 Hz**.
 | 16 | 256QAM 8/9 | 12889 bps | 2742 Hz | 25.0 dB | 18.3 dB | 25.1 dB |
 | 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.5 dB | 5.3 dB | -7.8 dB |
 | 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -12.0 dB | 4.8 dB | -12.3 dB |
+| 19 | QPSK 1/4 r32 | 28 bps | 2742 Hz | -15.0 dB | 4.9 dB | -15.3 dB |
+| 20 | QPSK 1/4 r64 | 14 bps | 2742 Hz | -18.0 dB | 4.9 dB | -18.7 dB |
 
 Rung 17 (r8) was measured in its own sweep against the same criterion
 (6 frames x 6 blocks): the hr=8 header's convergence wall sat at -8.5 dB, just
@@ -92,3 +94,31 @@ only ~55-88 % of headers depending on the frame sample, i.e. CFO-correlation
 coherence and LDPC convergence, not acquisition, are what is left. The C++
 port has not yet gained the rescue path or the fine-stage rule, so its
 deep-SNR capability trails this row until it is ported.
+
+Rungs 19/20 (r32, r64) close the sensitivity campaign. Both were screened at
+60 frames under pre-committed rules (re-add only if <=10 % FER at the rule
+point; screens: 0 % at -12.5 for r32, 5 % at -18 for r64), then measured at
+200 frames per point through the rescue receiver:
+
+    r32:  -12.5 dB  FER  0.0 %   (header 100 %, full payload 100 %)
+          -13.0 dB  FER  0.0 %
+          -13.5 dB  FER  0.0 %
+          -14.0 dB  FER  0.0 %   (zero block errors over 200 frames)
+          -14.5 dB  FER  1.5 %
+          -15.0 dB  FER  5.0 %   <- crossing
+          -15.5 dB  FER 12.5 %
+          -16.0 dB  FER 23.5 %
+    r64:  -17.0 dB  FER  2.0 %   (header 99.0 %, full payload 98.0 %)
+          -17.5 dB  FER  3.5 %
+          -18.0 dB  FER  7.0 %   (header 98.5 %, full payload 93.0 %)  <- crossing
+          -18.5 dB  FER 10.5 %
+
+The doubling rule held to the bottom of the ladder: -8.5 -> -12.0 -> -15.0 ->
+-18.0 dB, ~3 dB per doubling of the same (696, 168) codeword, no new code.
+Reported S/N at the crossings reads 0.3-0.7 dB below the channel S/N: at
+these depths the scalar-G estimator's pilot residual is noise-dominated and
+reads slightly low, which is conservative for link budgets. Airtime is the
+cost: r32 frames run ~9.4 s and r64 ~18.8 s, so both are step-down rungs
+reached only after repeated failures. The C++ rung table carries both (21/21
+healthy round-trips); the C++ rescue port is still pending, so C++ deep-SNR
+capability trails until phase 4 lands.

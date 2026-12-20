@@ -264,6 +264,42 @@ MCS_TABLE: tuple[MCS, ...] = (
     # control never targets repetition rungs from the estimate axis.  Eb/N0
     # at the crossing: 4.8 dB in the 2 742 Hz band.
     MCS(2, 1 / 4, "QPSK 1/4 r16", -12.3, -12.0, 16),
+    #
+    # The two deepest rungs close the sensitivity campaign: each is another
+    # doubling of the same (696, 168) codeword, no new code to trust, and the
+    # doubling rule held all the way down (-8.5 -> -12.0 -> -15.0 -> -18.0 dB
+    # channel S/N).  These depths are reachable at all only because of the
+    # rescue receiver: its coherent header gain and correlation CFO over the
+    # ALIAS family hold the repeated header past the production convergence
+    # wall, and the payload scalar-G keeps the repeated codeword coherent.
+    # Acquisition's earliest-peak fine stage is the other half -- it holds the
+    # true frame start 24/24 at -13/-14/-15 dB, where the old global-max rule
+    # locked onto noise peaks.
+    #
+    # Measured under the 200-frames-per-point protocol:
+    #   r32: 0.0 % block FER at -12.5, -13, -13.5 and -14 (zero errors at
+    #        -14 over 200 frames), 1.5 % at -14.5, 5.0 % at -15, 12.5 % at
+    #        -15.5 -- crossing -15.0.
+    #   r64: 2.0 % at -17, 3.5 % at -17.5, 7.0 % at -18, 10.5 % at -18.5 --
+    #        crossing -18.0.
+    # Both were screened at 60 frames before the full runs under the
+    # pre-committed rules (re-add only if <=10 % at the rule point); the
+    # screens came in at 0 % (-12.5) and 5 % (-18).
+    #
+    # The cost is airtime: r32 frames run ~9.4 s, r64 ~18.8 s (~14 bps).
+    # Like every repetition rung these are reached by step-down, never
+    # targeted from the estimator (best_mcs skips rep rungs), and are
+    # wire-compatible exactly like r8/r16: appended after every existing index
+    # (the mcs field is 5 bits, slots 19 and 20 were spare), and an old
+    # receiver decodes the header then rejects the unknown mcs.  The
+    # production header loop's guess list stays 1..16 -- the copies are
+    # identical, so a 16-copy span of a 32/64-copy header passes CRC -- while
+    # the rescue path's hr list grows with the table.  Reported S/N at the
+    # crossings reads 0.3-0.7 dB below the channel: at these depths the
+    # scalar-G estimator's pilot residual is noise-dominated and reads
+    # slightly low, which is conservative for link budgets.
+    MCS(2, 1 / 4, "QPSK 1/4 r32", -15.3, -15.0, 32),
+    MCS(2, 1 / 4, "QPSK 1/4 r64", -18.7, -18.0, 64),
 )
 
 
@@ -606,9 +642,9 @@ def ladder(phy=None) -> list[int]:
 def step_down(idx: int, phy=None) -> int | None:
     """The next rung toward more robust, or ``None`` at the bottom.
 
-    On the wide ladder the repetition floor hands off to the deep r8 rung
-    appended below it; from that rung there is nothing deeper, which is where
-    a link gives up.
+    On the wide ladder the repetition floor hands off to the deep repetition
+    rungs appended below it; from the deepest of those there is nothing
+    further, which is where a link gives up.
     """
     order = ladder(phy)
     try:
@@ -631,13 +667,14 @@ def step_up(idx: int, phy=None) -> int | None:
 def is_ladder_floor(idx: int, phy=None) -> bool:
     """True for the bottom rung the 4-bit suggestion field cannot describe.
 
-    That is the wide profile's deep r8 rung: its index sorts above every
-    ordinary rung while its robustness sorts below the floor, so index
-    comparisons say nothing true about it.  Both link implementations climb
-    out of it one :func:`step_up` at a time per window decoded first try --
-    never on a marginal window and never skipping on the noise-loaded
-    estimate that put them there.  The wide r4 floor and every narrow
-    bottom rung keep their existing suggestion-driven climb.
+    That is the deepest appended repetition rung of the wide profile (r64
+    since the sensitivity campaign; r16 before it, r8 before that): its index
+    sorts above every ordinary rung while its robustness sorts below the
+    floor, so index comparisons say nothing true about it.  Both link
+    implementations climb out of it one :func:`step_up` at a time per window
+    decoded first try -- never on a marginal window and never skipping on the
+    noise-loaded estimate that put them there.  The wide r4 floor and every
+    narrow bottom rung keep their existing suggestion-driven climb.
     """
     table = table_for(phy)
     return (

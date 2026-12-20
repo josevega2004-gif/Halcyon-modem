@@ -443,6 +443,8 @@ From `python -m halcyon.bench --mode thresholds`
 | 16 | 256QAM 8/9 | 12 889 bps | 25.0 dB | 25.1 dB |
 | 17 | QPSK 1/4 r8 | 113 bps | −8.5 dB | −7.8 dB |
 | 18 | QPSK 1/4 r16 | 57 bps | −12.0 dB | −12.3 dB |
+| 19 | QPSK 1/4 r32 | 28 bps | −15.0 dB | −15.3 dB |
+| 20 | QPSK 1/4 r64 | 14 bps | −18.0 dB | −18.7 dB |
 
 "Channel S/N" is the signal-to-noise ratio in the 2 742 Hz passband; "receiver
 S/N" is what the pilot estimator reports. Rate control compares estimator with
@@ -465,7 +467,7 @@ Then the bottom was rebuilt twice: **repetition rungs** were added (227 bps at
 −3.5 dB), and where a long codeword beats repetition it **replaced** it — the
 plain 4-symbol QPSK ¼ rung and the 2× repeated one are both gone, dominated by
 1 392-bit and 2 784-bit codewords at the same rates, 2.7 and 1.0 dB more
-sensitive. The header now carries five bits of MCS, of which 19 of 32 are used.
+sensitive. The header now carries five bits of MCS, of which 21 of 32 are used.
 
 The first 17 rungs come from one sweep with the same ≤ 10 % block-error
 criterion, so `results/thresholds_awgn.md` and this table are the same
@@ -499,6 +501,21 @@ genie bound at −13/−14; below −12.5 the wall is header decoding at extreme
 depth (CFO-correlation coherence, LDPC convergence), not start acquisition.
 The C++ port has not yet gained the rescue path, so its deep-SNR capability
 trails this row until it is ported.
+
+The twentieth and twenty-first — **QPSK ¼ r32 at −15 dB** and **QPSK ¼ r64 at
+−18 dB** — close the sensitivity campaign: two more doublings of the same
+codeword, and the doubling rule held all the way down (−8.5 → −12.0 → −15.0
+→ −18.0 dB). Under the 200-frames-per-point protocol r32 measured **zero block
+errors at −14 dB** (and at −12.5, −13, −13.5), 5 % at −15; r64 measured 7 %
+at −18. These depths exist only because of the rescue receiver and the
+earliest-peak acquisition fix above: the coherent header gain holds the
+32/64-copy header past the production convergence wall, and acquisition holds
+the true frame start 24/24 at −13 to −15 dB where the old rule locked onto
+noise peaks. The cost is airtime — r32 frames run ≈ 9.4 s, r64 ≈ 18.8 s — so
+both are step-down rungs at the very bottom of the ladder, reached after
+repeated failures, never targeted from the estimator. Wire-compatible exactly
+like r8/r16: appended indices (the MCS field is 5 bits, 21 of 32 now used),
+and an old receiver decodes the header then rejects the unknown mode.
 
 ### Harsh-condition rungs: long codewords, not short bursts
 

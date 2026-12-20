@@ -170,7 +170,7 @@ def test_nano_stays_on_its_top_rung_where_it_decodes():
 
 
 def test_deep_rung_ladder_reachability():
-    """The appended deep rung is the wide ladder's bottom, walked not indexed."""
+    """The appended deep rungs are the wide ladder's bottom, walked not indexed."""
     from halcyon.frame import (
         MCS_SUGG_MAX,
         best_mcs,
@@ -183,19 +183,24 @@ def test_deep_rung_ladder_reachability():
 
     phy = Phy()
     order = ladder(phy)
-    assert order[0] == 18  # r16 is the most robust mode there is
-    assert order[1] == 17  # then r8
-    assert order[2] == 0  # then the repetition floor
+    assert order[0] == 20  # r64 is the most robust mode there is
+    assert order[1] == 19  # then r32
+    assert order[2] == 18  # then r16
+    assert order[3] == 17  # then r8
+    assert order[4] == 0  # then the repetition floor
     assert order[-1] == 16  # the top rate closes the walk
     assert step_down(16, phy) == 15
     assert step_down(1, phy) == 0
     assert step_down(0, phy) == 17  # the floor hands off below itself
     assert step_down(17, phy) == 18
-    assert step_down(18, phy) is None  # nothing deeper: the link gives up
-    assert step_up(18, phy) == 17
+    assert step_down(18, phy) == 19
+    assert step_down(19, phy) == 20
+    assert step_down(20, phy) is None  # nothing deeper: the link gives up
+    assert step_up(20, phy) == 19
     assert step_up(16, phy) is None
-    assert is_ladder_floor(18, phy)
-    assert not is_ladder_floor(17, phy)  # r8 has somewhere deeper to step
+    assert is_ladder_floor(20, phy)
+    assert not is_ladder_floor(19, phy)  # r32 has somewhere deeper to step
+    assert not is_ladder_floor(18, phy)  # r16 likewise
     assert not is_ladder_floor(0, phy)  # the r4 floor keeps suggestion-driven climb
     assert not is_ladder_floor(16, phy)  # the top ordinary rung is not the floor
 
