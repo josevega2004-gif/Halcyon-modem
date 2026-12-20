@@ -320,7 +320,7 @@ class Modem:
         # wrong one more often than with the short preamble (100 % header loss
         # against 25 %, 4 frames).
         hdr = None
-        for hr in (1, 2, 4, 8):
+        for hr in (1, 2, 4, 8, 16):
             span = hs * hr * sym_len
             if h_off + span > rx.size:
                 if h_off + span - rx.size > 4 * sym_len:

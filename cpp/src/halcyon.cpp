@@ -969,7 +969,7 @@ struct Modem::Impl {
     const int pre_end = v.start + static_cast<int>(preamble.size());
     if (v.start < 0) return 0;
     const std::vector<cpx> rxd = derotate(rx, v.cfo);
-    for (int hr : {1, 2, 4, 8}) {
+    for (int hr : {1, 2, 4, 8, 16}) {
       if (((hr & 1) != 0) != v.even) continue;
       const int span = kHeaderSyms * hr * kSymLen;
       if (pre_end + span > static_cast<int>(rxd.size()) + 4 * kSymLen) break;
@@ -1410,7 +1410,7 @@ Result Modem::receive(const std::vector<cpx>& rx_in) const {
   bool got = false;
   {
     const int pre_end = acq.start + static_cast<int>(im.preamble.size());
-    for (int hr : {1, 2, 4, 8}) {
+    for (int hr : {1, 2, 4, 8, 16}) {
       const int span = kHeaderSyms * hr * kSymLen;
       if (pre_end + span > static_cast<int>(rx.size())) {
         if (pre_end + span - static_cast<int>(rx.size()) > 4 * kSymLen) break;

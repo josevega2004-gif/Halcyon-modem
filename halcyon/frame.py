@@ -198,6 +198,45 @@ MCS_TABLE: tuple[MCS, ...] = (
     # header then rejects the unknown mcs, so this is additive and
     # wire-compatible.
     MCS(2, 1 / 4, "QPSK 1/4 r8", 15.0, -8.0, 8),
+    # Deep-sensitivity rung: the same (696,168) codeword tiled 16 times.
+    # Each doubling of the repetition is worth about 3 dB of combining gain
+    # and asks for no new code to trust -- the LDPC is never resized and the
+    # receiver LLR-sums the copies before decoding, so the code stays the one
+    # every threshold on this ladder was measured with.  The cost is airtime:
+    # about half the rate of r8 (57 bps, ~20 s frames).  This sits at the
+    # bottom of the ladder and is reached by step-down, never targeted from
+    # the estimator (best_mcs skips rep rungs).
+    #
+    # Wire-compatible exactly like r8: appended after every existing index
+    # (the mcs field is 5 bits, slot 18 was spare), and an old receiver
+    # decodes the header then rejects the unknown mcs.  The receiver's header
+    # guess list was extended 1,2,4,8 -> 1,2,4,8,16 to combine the longer
+    # header span; ordinary frames pay only the extra no-CRC attempts.
+    #
+    # Measured floor ~-9.5 dB (AWGN, production receiver), only ~1.5 dB below
+    # r8 rather than the ~3 dB the doubling rule promises -- NOT an energy
+    # limit.  A genie channel estimate (Hd=1, raw bins, no equalisation) decodes
+    # a 32-copy header 6/6 at -14 dB, so the energy is there and -14 is
+    # physically reachable.  The wall is coherent OFDM synchronisation: the
+    # 32-copy header tolerates a CFO error below ~1 Hz over its 3 s span, the
+    # preamble correlator's 1 Hz grid cannot guarantee that (measured 21-48 Hz
+    # false picks at depth), and every pilot-based channel estimate -- whole
+    # header, per-window, per-pair -- is noise-dominated at these SNRs, so
+    # equalisation injects more error than it removes.  A deeper r32 rung was
+    # built and removed again until the receiver campaign (repeat-copy CFO
+    # estimation, reliability-weighted equalisation) lands: shipping a rung
+    # whose production floor is worse than -12 dB would advertise sensitivity
+    # the receiver cannot deliver.  The genie harness is kept as the upper
+    # bound every receiver fix is measured against.
+    #
+    # Threshold measured under the >=200-frames-per-point protocol (the old
+    # 6x6-block sweeps carried a documented +-1 dB wobble): 9.0 % block FER at
+    # -8.5 dB, 22 % at -9.0, 65 % at -10.0; reported S/N 16.7 at the crossing.
+    # Under the same protocol r8 re-measures at -7.5 dB (10.0 % FER), so this
+    # rung's real gain over r8 is +1.0 dB, not the +3 the doubling rule
+    # promises in the energy-limited regime -- the front-end wall above eats
+    # the rest.  Eb/N0 at the crossing: 8.3 dB in the 2 742 Hz band.
+    MCS(2, 1 / 4, "QPSK 1/4 r16", 16.7, -8.5, 16),
 )
 
 

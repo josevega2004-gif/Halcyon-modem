@@ -38,7 +38,7 @@ def _run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess
 def test_selftest_from_a_foreign_directory(tmp_path: Path) -> None:
     out = _run("selftest", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
-    assert "18/18" in out.stdout
+    assert "19/19" in out.stdout
 
 
 def test_rungs_from_a_foreign_directory(tmp_path: Path) -> None:
