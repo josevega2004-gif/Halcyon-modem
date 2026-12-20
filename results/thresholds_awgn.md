@@ -263,6 +263,8 @@ new AWGN threshold:
     good  path (main + 2 ms / -6 dB echo, 0.1 Hz):
       r16 @ -13.0   FER 93.3 %      r32 @ -16.5   FER 100 %
       r64 @ -19.0   FER 100 %
+    moderate path:  r16 / r32 / r64   FER 100 % / 100 % / 100 %
+    poor path:      r16 / r32 / r64   FER 100 % / 100 % / 100 %
     Harness sanity at the same depths: AWGN r16 @ -13 = 9/10 ok (matches the
     sweep), good-path mcs7 @ +8 (its AWGN threshold) = 2/10 ok.
 
@@ -290,3 +292,31 @@ frame for frame, and the bench gap is harness sampling variance (the C++ bench
 reuses one payload pattern with its own mt19937 stream; Python draws fresh
 random payloads per frame).  The same-IQ decode rate (92.5 %) matches the
 Python sweep (95 %), not the C++ bench's own-distribution number.
+
+## Sound-card / VAC path: integration check, not a precision bench
+
+The deskHPSDR null-sink loopback (vac mode, `halcyon.ssb` upconvert/downconvert
+through pw-play/parec at 48 kHz) was re-run against the new floors.  Findings,
+in order of confidence:
+
+- **The integration itself works**: clean 6-block r16 frames play and record
+  through the null sink and decode 2/2 with 6/6 blocks (reported S/N 44.6).
+  Multi-block deep shapes survive the real audio chain end to end.
+- **The audio path costs ~3 dB of depth, measured**: `upconvert` takes the real
+  part after the offset shift -- lossless for the one-sided *signal* (one-sided
+  noise-only round trip: 0.01 dB in-band gain) but it folds the negative-frequency
+  half of any two-sided noise onto the positive side (two-sided noise-only round
+  trip: **+3.01 dB** in-band gain, exactly 10*log10(2)).  The baseband simulation
+  adds noise in-band only, so the same S/N argument is ~3 dB harder after the
+  audio round trip.  Measured crossovers: DSP bypass (resample round trip, no
+  card, sweep-convention noise) r16 between -10 and -11 (3/3, 3/3, 1/3 at
+  -8/-10/-11); the full card path between -11 and -12 (harness convention);
+  simulation floor -13.0.  The residual beyond the 3.01 dB fold is resampler
+  spectral shaping, not further decomposed.
+- **Real captures mixed through this path do not validate the deep floors**:
+  the twente-wide capture at r16 -8 (harness convention) went 0/4, consistent
+  with the fold plus whatever in-band components the capture carries.  The path
+  is kept as an integration check; threshold-grade measurements stay in the
+  baseband simulation, which models the modem's own domain.  A proper polyphase
+  48k<->12k chain (harness, or `halcyon.ssb` -- which the FSK link uses and is
+  verified on its own axis) is the flagged fix, not done here.

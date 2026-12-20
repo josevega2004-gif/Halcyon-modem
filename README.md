@@ -538,7 +538,8 @@ frame is never missed) and the CRCs are the gates; none opened. **Fading**: the
 floors above are the *AWGN* sensitivity limit. Under the repo's "good" Watterson
 path (a 2 ms / −6 dB echo) even healthy rungs lose margin at their thresholds
 (mcs7 at +8 dB: 2/10 under fading vs ~9/10 in AWGN), and the deep rungs at
-their AWGN crossings collapse (r16 −13: 7 % FER→93 % failure). Deep-rung
+their AWGN crossings collapse (r16 −13: 93 % FER under the good path, and 100 %
+at every deep point under the moderate and poor paths). Deep-rung
 operation on multipath needs margin, and a dispersion-aware rescue retry is
 the flagged follow-up; mid-capture onset (a frame arriving after a noise
 prefix) is a second flagged follow-up — the C++ acquire finds the shifted
