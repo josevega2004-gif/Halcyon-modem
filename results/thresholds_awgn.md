@@ -130,3 +130,32 @@ healthy round-trips), and the C++ receiver now carries the same rescue path:
 single-frame deep interop at r32 -14 and r64 -18 returns the identical
 payload, and the C++ bench reproduces the Python FER at the 1-block shape
 (r32 0.0 % at -14, 60 frames).
+
+## LDPC iteration probe (campaign phase 5): rejected with data
+
+The remaining wall below -12.5 dB was attributed to "CFO-correlation
+coherence and LDPC convergence".  The convergence half was probed directly:
+r16, 60 frames per point, every LDPCCode.decode call instrumented (class,
+iterations, converged) at max_iter 150 and 300.
+
+- Production header (per-cell equaliser): 0/300 decodes converge at
+  -13/-13.5/-14 -- the known production wall; the rescue path carries
+  these depths, as designed.
+- Rescue header (scalar-G LLR): 84-95 % of candidate decodes exhaust their
+  iteration budget, but converged decodes finish at a median of 12-16
+  iterations (p90 20-44, max 114).  Exhaustion is an LLR-quality failure
+  (wrong alias candidate, or CFO coherence lost), not an iteration
+  shortage: the decoder that can converge does so in a few tens of passes.
+- Payload blocks: converged decodes top out at 72 iterations -- the 150
+  cap never binds; the 32-70 % non-converged blocks are undecodable LLRs.
+- max_iter 150 -> 300 moved FER by 1.6-1.7 pp (one frame in 60 at each
+  point: 30.0->28.3, 48.3->46.7, 76.7->75.0) at 1.55-1.58x wall clock.
+  The pre-committed adoption rule required >=5 pp at -13.5/-14 with
+  <=1.5x time; both criteria fail, so the schedule stays at 150.
+
+Conclusion: iteration budget is not the lever at the deep end.  The wall
+is front-end LLR quality -- residual CFO coherence and the flat scalar
+gain -- consistent with the genie bound (true start, true CFO, still only
+~55-88 % of headers decode at -14).  A protograph redesign was explicitly
+out of scope for this campaign; the same LLR-quality evidence says a
+stronger code alone would not move the -12/-15/-18 floors either.
