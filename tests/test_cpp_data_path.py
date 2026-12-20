@@ -92,6 +92,45 @@ def test_deep_rescue_interop(tmp_path: Path) -> None:
         assert j["text"] == data.decode()
 
 
+def test_shifted_onset_parity(tmp_path: Path) -> None:
+    """A frame arriving 5000 samples into operating-level noise: the C++
+    receiver's candidate-verified acquisition finds the true start natively
+    (measured 30/30 on the random-data set, ~0.6 s/frame), and the Python
+    reference with its measured retry decodes the same IQ (29/30 on that
+    set).  Both stacks must return the identical payload from one capture."""
+    import json
+
+    import numpy as np
+
+    from halcyon.frame import chunk_bits
+    from halcyon.modem import Modem
+    from halcyon.ofdm import Phy
+
+    phy = Phy()
+    modem = Modem(phy)
+    cap = chunk_bits(phy, 18)
+    data = (b"halcyon-shift-onset parity" * 2)[: cap // 8]
+    rng = np.random.default_rng(7000)
+    tx, _ = modem.build(data, 18, seq=0)
+    # the FA program's operating-level noise power (r64 signal x 10^1.8)
+    pre = np.sqrt(14.5011 / 2) * (
+        rng.standard_normal(5000) + 1j * rng.standard_normal(5000)
+    )
+    rx = np.concatenate([pre, tx])
+    py = modem.receive(rx)
+    assert py.ok and py.payload == data, "python lost the shifted frame"
+    assert abs(int(py.start_sample) - 5000) <= 2
+    iq = tmp_path / "shifted.f32"
+    np.asarray(rx, np.complex64).tofile(iq)
+    out = _run("rx", "--in", str(iq), cwd=tmp_path)
+    assert out.returncode == 0, out.stdout
+    j = json.loads(out.stdout)
+    assert j["ok"] and j["header_ok"], j
+    assert abs(int(j["start"]) - 5000) <= 2
+    assert j["mcs"] == 18 and j["seq"] == 0
+    assert j["text"] == data.decode()
+
+
 def test_rungs_from_a_foreign_directory(tmp_path: Path) -> None:
     out = _run("rungs", cwd=tmp_path)
     assert out.returncode == 0, out.stderr

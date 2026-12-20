@@ -545,9 +545,14 @@ multipath needs margin, and the measured follow-ups are recorded in
 the *healthy*-rung payload collapse under echo paths (2/10 → 7/10, AWGN
 untouched) but cannot reach the deep rungs — those are header-bound under
 dispersion — so it ships nowhere yet; and a measured mid-capture-onset retry
-recovers 29/30 frames that arrive after a noise prefix (was 0/30) but
-multiplies the CPU of header-missed windows 3.3×, so it ships gated off
-(`Modem.retry_on_miss`, default False). Both failure modes are missed
+recovers 29/30 frames that arrive after a noise prefix (was 0/30).  A C++
+port turned out to be unnecessary -- measurement showed its candidate-verified
+acquisition already covers the scenario natively (30/30 on the same shifted
+set, ~0.6 s/frame, noise-window CPU inside the 4.7 s budget) -- so E12 is a
+C++→Python parity fix and ships with `Modem.retry_on_miss` default ON; the
+flag is the opt-out for Python-hosted deployments (the reference
+implementation's cost on header-missed windows is 15.4 s median).  Both
+failure modes are missed
 detections, never false deliveries: the CRC held in every case.
 
 ### Harsh-condition rungs: long codewords, not short bursts

@@ -397,8 +397,16 @@ Measured:
   That is 82 % of r64 airtime: still real-time on the worst-case window, but
   the 25 %-waste budget is broken.
 
-Disposition: the mechanism ships **gated off** (`Modem.retry_on_miss = False`
-by default; the test suite covers both paths).  Header-missed windows are the
-only payer, and real traffic pays nothing, but rewriting the 4.7 s budget is a
-link-policy decision, not a unilateral one.  The C++ parity port is deferred
-with adoption.
+Disposition, resolved by measurement: the C++ receiver needs **no port** --
+its candidate-verified acquisition (strongest-first `top_`, each verified with
+a per-cell header decode at acquire time) already covers mid-capture onset
+natively.  Measured on the Python generator's 30-frame shifted set: C++
+**30/30 delivered, start within 2 samples on all 30, ~0.6 s/frame internal**;
+noise-only r64 windows: **3.5 s median internal, inside the 4.7 s budget**
+(rx JSON `ms` field, 5 windows, zero header/deliveries).  E12 was therefore
+a C++→Python parity fix, not the reverse.  Python's default flipped to ON for
+capability parity (`Modem.retry_on_miss = True`; the flag is the opt-out for
+Python-hosted deployments, whose reference-implementation cost on header-missed
+windows is the 15.4 s median above).  A same-IQ parity test (ASCII payload,
+seed 7000) now pins both stacks decoding one shifted capture in
+tests/test_cpp_data_path.py.

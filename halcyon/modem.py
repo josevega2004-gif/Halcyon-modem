@@ -78,13 +78,17 @@ class Modem:
     def __init__(self, phy: Phy | None = None, max_iter: int = 150):
         self.phy = phy or Phy()
         self.max_iter = max_iter
-        # Mid-capture-onset retry (Phy.dense_retry_candidates): off by
-        # default.  Measured: it recovers 29/30 frames that arrive after a
-        # noise prefix (0/30 without) with zero delivery-integrity changes,
-        # but it multiplies the CPU of every header-missed window (15.4 s vs
-        # the 4.7 s noise-window budget on r64-length captures), so turning
-        # it on is a link-policy decision, not a default.
-        self.retry_on_miss = False
+        # Mid-capture-onset retry (Phy.dense_retry_candidates): recovers 29/30
+        # frames that arrive after a noise prefix (0/30 without), zero
+        # delivery-integrity changes, and healthy frames never pay (the retry
+        # only fires after a header miss).  Default ON for capability parity
+        # with the C++ receiver, whose candidate-verified acquisition covers
+        # the same scenario natively -- measured 30/30 on the shifted set at
+        # ~0.6 s/frame, and 3.5 s median on noise-only r64 windows, inside
+        # the 4.7 s budget.  This reference implementation is slower on
+        # header-missed windows (15.4 s median, numpy), so a Python-hosted
+        # deployment that cannot afford that sets the flag False.
+        self.retry_on_miss = True
         n_h = self.phy.header_syms * self.phy.n_data * 2
         self.header_n = n_h
         self.header_k = n_h // 4

@@ -118,9 +118,12 @@ def test_multistart_retry_finds_mid_capture_onset():
     on noise, so acquire locked sample 3 on 0/30 of the shifted-onset set.
     The measured retry (strongest full-rate peak first, then the earliest at
     half the max, every delivery still CRC-gated) recovered 29/30.  It ships
-    off by default because it multiplies the CPU of every header-missed
-    window (15.4 s vs the 4.7 s noise-window budget) -- see
-    results/thresholds_awgn.md."""
+    gated by ``Modem.retry_on_miss`` (default ON for capability parity with
+    the C++ receiver, whose candidate-verified acquisition covers the same
+    scenario natively -- measured 30/30, ~0.6 s/frame, noise-window CPU 3.5 s
+    inside the 4.7 s budget); this reference implementation costs 15.4 s on
+    header-missed r64-length windows, so the flag is the Python-hosted
+    opt-out.  See results/thresholds_awgn.md."""
     modem = Modem(PHY)
     rng = np.random.default_rng(7000)
     cap = chunk_bits(PHY, 18)
@@ -131,6 +134,7 @@ def test_multistart_retry_finds_mid_capture_onset():
         rng.standard_normal(5000) + 1j * rng.standard_normal(5000)
     )
     rx = np.concatenate([pre, tx])
+    modem.retry_on_miss = False
     off = modem.receive(rx)
     assert not off.ok, "retry-off must not decode the shifted frame"
     assert abs(int(off.start_sample) - 5000) > 1000
