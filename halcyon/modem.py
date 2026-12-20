@@ -78,6 +78,13 @@ class Modem:
     def __init__(self, phy: Phy | None = None, max_iter: int = 150):
         self.phy = phy or Phy()
         self.max_iter = max_iter
+        # Mid-capture-onset retry (Phy.dense_retry_candidates): off by
+        # default.  Measured: it recovers 29/30 frames that arrive after a
+        # noise prefix (0/30 without) with zero delivery-integrity changes,
+        # but it multiplies the CPU of every header-missed window (15.4 s vs
+        # the 4.7 s noise-window budget on r64-length captures), so turning
+        # it on is a link-policy decision, not a default.
+        self.retry_on_miss = False
         n_h = self.phy.header_syms * self.phy.n_data * 2
         self.header_n = n_h
         self.header_k = n_h // 4
@@ -397,10 +404,18 @@ class Modem:
                 return cand, d, snr, hr
         return None
 
-    def receive(self, rx: np.ndarray, prior: list | None = None) -> RxResult:
+    def receive(
+        self,
+        rx: np.ndarray,
+        prior: list | None = None,
+        _acq: tuple[int, float] | None = None,
+    ) -> RxResult:
         rx = np.asarray(rx, dtype=complex)
+        rx0 = rx  # the retry below must see the raw capture, not the derotation
         res = RxResult()
-        acq = self.phy.acquire(rx)
+        # ``_acq`` carries an externally supplied (start, cfo) for the bounded
+        # mid-capture-onset retry below.  Internal only.
+        acq = _acq if _acq is not None else self.phy.acquire(rx)
         if acq is None:
             return res
         start, cfo = acq
@@ -485,6 +500,17 @@ class Modem:
                 rescued = True
                 rx = self.phy.derotate(rx, delta)
                 res.cfo_hz += delta
+        if hdr is None and _acq is None and self.retry_on_miss:
+            # Mid-capture onset retry: the first attempt above is always the
+            # ordinary acquire answer, so healthy and normal-deep frames never
+            # pay; only a missed header does.  The strongest full-rate peak is
+            # tried first, then the earliest at half the max (see
+            # ``Phy.dense_retry_candidates``).  Every delivery is still
+            # CRC-gated -- the retry can only turn misses into decodes.
+            for cand in self.phy.dense_retry_candidates(rx0, int(start)):
+                res2 = self.receive(rx0, prior, _acq=cand)
+                if res2.header_ok:
+                    return res2
         if hdr is None:
             return res
         res.header_ok = True

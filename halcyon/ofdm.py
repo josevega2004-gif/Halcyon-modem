@@ -510,6 +510,58 @@ class Phy:
         # ``Modem.receive``).
         return int(start), float(pos_f[i])
 
+    def dense_retry_candidates(
+        self, rx: np.ndarray, exclude_start: int, kmax: int = 2
+    ) -> list[tuple[int, float]]:
+        """Full-rate retry candidates after a header miss (mid-capture onset).
+
+        A frame that arrives after a noise prefix defeats the earliest-peak
+        rule: at operating depth the prefix's noise correlations put ~900
+        decimated lags above half the max (measured on the shifted-onset
+        capture: 0.87x noise peaks in the first 150 samples), and the
+        decimated surface's own global best sat on noise (lag 552) while the
+        true peak waited at lag 5000.  A full-rate scan ranks the truth
+        first on that capture (1.000x max, zero lags above it), but the
+        earliest rule still prefers the prefix noise there -- so the retry
+        orders by strength instead: the strongest full-rate peak first, then
+        the earliest lag at half the max, each at least one symbol away from
+        the excluded start and from every accepted candidate.  The CFO is
+        the scan's per-lag argmax.  Bounded at ``kmax`` candidates.
+        """
+        rx = np.asarray(rx)
+        if rx.size < self.preamble.size + 8:
+            return []
+        idx = np.arange(rx.size)
+        combined = None
+        pos_f = None
+        for f in np.arange(-90.0, 90.0 + 1e-9, 8.0):
+            y = rx * np.exp(-2j * np.pi * f * idx / self.fs)
+            c = np.abs(fftconvolve(y, self.preamble[::-1].conj(), mode="valid"))
+            if combined is None:
+                combined = c.copy()
+                pos_f = np.full(c.size, f)
+            else:
+                m = c > combined
+                combined = np.where(m, c, combined)
+                pos_f = np.where(m, f, pos_f)
+        best = float(combined.max())
+        if best <= 0 or combined is None or pos_f is None:
+            return []
+        order = [int(np.argmax(combined))]
+        strong = np.nonzero(combined >= 0.5 * best)[0]
+        order.extend(int(i) for i in strong)
+        out: list[tuple[int, float]] = []
+        for i in order:
+            s = int(i)
+            if abs(s - exclude_start) < self.sym_len:
+                continue
+            if any(abs(s - t[0]) < self.sym_len for t in out):
+                continue
+            out.append((s, float(pos_f[s])))
+            if len(out) >= kmax:
+                break
+        return out
+
     def derotate(self, rx: np.ndarray, cfo_hz: float) -> np.ndarray:
         n = np.arange(np.asarray(rx).size)
         return np.asarray(rx) * np.exp(-2j * np.pi * cfo_hz * n / self.fs)

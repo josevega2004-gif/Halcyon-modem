@@ -111,6 +111,35 @@ def test_deepest_rungs_decode_at_their_thresholds():
         assert res.payload == data, f"idx {idx} payload at {snr} dB"
 
 
+def test_multistart_retry_finds_mid_capture_onset():
+    """A frame arriving after a noise prefix defeats the earliest-peak rule:
+    at the -18 dB operating level the prefix's noise correlations put ~900
+    decimated lags above half the max and the decimated surface's own best sat
+    on noise, so acquire locked sample 3 on 0/30 of the shifted-onset set.
+    The measured retry (strongest full-rate peak first, then the earliest at
+    half the max, every delivery still CRC-gated) recovered 29/30.  It ships
+    off by default because it multiplies the CPU of every header-missed
+    window (15.4 s vs the 4.7 s noise-window budget) -- see
+    results/thresholds_awgn.md."""
+    modem = Modem(PHY)
+    rng = np.random.default_rng(7000)
+    cap = chunk_bits(PHY, 18)
+    data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+    tx, _ = MODEM.build(data, 18, seq=0)
+    # the FA program's operating-level noise power (r64 signal x 10^1.8)
+    pre = np.sqrt(14.5011 / 2) * (
+        rng.standard_normal(5000) + 1j * rng.standard_normal(5000)
+    )
+    rx = np.concatenate([pre, tx])
+    off = modem.receive(rx)
+    assert not off.ok, "retry-off must not decode the shifted frame"
+    assert abs(int(off.start_sample) - 5000) > 1000
+    modem.retry_on_miss = True
+    on = modem.receive(rx)
+    assert on.ok and on.payload == data
+    assert abs(int(on.start_sample) - 5000) <= 2
+
+
 def test_acquire_holds_start_at_deep_snr():
     """Acquisition's fine stage used to take the global maximum over a wide
     window.  At -13 dB and deeper the true preamble peak sits at only

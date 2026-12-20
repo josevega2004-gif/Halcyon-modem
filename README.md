@@ -539,12 +539,16 @@ floors above are the *AWGN* sensitivity limit. Under the repo's "good" Watterson
 path (a 2 ms / −6 dB echo) even healthy rungs lose margin at their thresholds
 (mcs7 at +8 dB: 2/10 under fading vs ~9/10 in AWGN), and the deep rungs at
 their AWGN crossings collapse (r16 −13: 93 % FER under the good path, and 100 %
-at every deep point under the moderate and poor paths). Deep-rung
-operation on multipath needs margin, and a dispersion-aware rescue retry is
-the flagged follow-up; mid-capture onset (a frame arriving after a noise
-prefix) is a second flagged follow-up — the C++ acquire finds the shifted
-frame where Python's anchors on prefix noise. Both are missed detections, never
-false deliveries: the CRC held in every case.
+at every deep point under the moderate and poor paths). Deep-rung operation on
+multipath needs margin, and the measured follow-ups are recorded in
+`results/thresholds_awgn.md`: a delay-domain (CIR) equaliser prototype fixes
+the *healthy*-rung payload collapse under echo paths (2/10 → 7/10, AWGN
+untouched) but cannot reach the deep rungs — those are header-bound under
+dispersion — so it ships nowhere yet; and a measured mid-capture-onset retry
+recovers 29/30 frames that arrive after a noise prefix (was 0/30) but
+multiplies the CPU of header-missed windows 3.3×, so it ships gated off
+(`Modem.retry_on_miss`, default False). Both failure modes are missed
+detections, never false deliveries: the CRC held in every case.
 
 ### Harsh-condition rungs: long codewords, not short bursts
 

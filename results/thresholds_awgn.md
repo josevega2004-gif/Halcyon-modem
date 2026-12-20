@@ -320,3 +320,85 @@ in order of confidence:
   baseband simulation, which models the modem's own domain.  A proper polyphase
   48k<->12k chain (harness, or `halcyon.ssb` -- which the FSK link uses and is
   verified on its own axis) is the flagged fix, not done here.
+
+## Fading payload root cause + the CIR prototype (E11): measured, not adopted
+
+The fading survey above measured deep rungs at their thresholds; a healthy-rung
+probe showed the failure flips sides under dispersion.  mcs7 at +8 dB (its own
+AWGN threshold) under the repo's "good" preset decodes 2/10 -- and the split is
+header 10/10, payload 2/10: the *payload* dies, the opposite of the deep rungs
+(header 4/20, payload 0 blocks even when the header survived, so deep fading
+failure is header-bound and no payload-side change can reach it).
+
+Root cause, measured: the per-cell equaliser interpolates pilot H real/imag
+(`np.interp` chords).  A 2 ms echo rotates phase 5.5 full cycles across the
+2742 Hz band -- 68 deg between adjacent pilots (94 Hz spacing) -- so a chord
+midpoint is ~17 deg off in phase and 0.83x in amplitude (equalised-symbol EVM
+vs ground truth: 8.2 %).  The 3-point-curvature noise estimator then reads the
+ripple as noise, inflating variance and collapsing the LLRs.  A second finding
+for the record: `Channel`'s p_in/p_out normalisation cancels the static
+*amplitude* ripple exactly for single-tone excitation (measured |H| = 1.0003
+flat, phase preserved) -- the repo presets impart phase-only dispersion, while
+real Watterson paths notch amplitude too.  Changing that would invalidate every
+historical fading table, so it is flagged, not touched.
+
+The CIR prototype fits the 30 pilots per frame jointly (the echo is quasi-static
+across a frame) to a delay dictionary -- 16 taps on a 1/(2B) grid, 0..2.7 ms --
+and evaluates the fitted delay model at every data carrier, so it interpolates
+the way a real multipath channel does instead of by chord.  Noise-free
+reconstruction EVM: 0.4 % (vs 8.2 % chord).  Two traps it walked into, both
+measured: the dictionary is ill-conditioned (cond 8e10), so the fit must be
+joint across symbols to keep pilot-noise amplification down; and the pooled
+residual needs the P/(P-K) dof correction *multiplied* -- the first version
+divided, reporting +8 dB as +22 dB (confident wrong LLRs, 0/10).
+
+Results (repo "good" preset, 10-20 frames/point):
+
+    mcs7 @ +8 good:    2/10 -> 7/10        mcs7 @ +8 AWGN: 10/10 -> 10/10
+    r16 @ -13 good:    3/20 -> 3/20        r16 @ -13 AWGN: 18/20 -> 18/20
+    r16 @ -13 moderate: 0/20 -> 0/20       r32 @ -16.5 good/moderate: 0/20 -> 0/20
+
+Pre-committed adoption rule: >=7/10 on good-fading mcs7 AND >=20 pp at >=2 deep
+fading points AND <=2 pp AWGN regression.  First and third met; the deep
+criterion is structurally unreachable for an equaliser change (header-bound,
+measured above) -- 0 pp everywhere.  Rule not met: NOT adopted.  The prototype
+lives in /tmp/pre/e11_cir_equalize.py; adopting it would need the header side
+under dispersion (open), a C++ port and full regression.
+
+## Mid-capture onset retry (E12): 0/30 -> 29/30, gated off pending CPU budget
+
+The shifted-onset finding from the false-alarm program, root-caused: a frame
+arriving 5000 samples into a noise prefix at the -18 dB operating level puts
+914 decimated lags above half the coarse max, with noise peaks up to 0.87x the
+max in the first 150 samples, and the decimated surface's own global best sat
+on noise (lag 552).  The earliest-peak rule then locked sample 3 (0/30 of the
+shifted set decoded), while the C++ receiver's dense full-rate architecture
+found the true start on the same IQ.
+
+A full-rate scan ranks the truth first on that capture (peak = 1.000x max, zero
+lags above it) -- but the earliest rule still prefers prefix noise there (lag 7),
+so neither density nor threshold alone fixes it.  The measured design is a
+strength-ordered bounded retry: `Phy.dense_retry_candidates` returns the
+strongest full-rate peak then the earliest lag at half the max (>= 1 symbol
+apart, kmax = 2), and `Modem.receive` retries the header at each candidate
+after a miss.  The first attempt is always the ordinary acquire answer, so
+healthy and normal-deep frames pay nothing; every delivery stays CRC-gated.
+
+Measured:
+
+- shifted-onset set (r16 frame + 5000-sample prefix at operating level):
+  **29/30 delivered, start within 2 samples of truth on 29/30** (was 0/30).
+- AWGN r16 @ -13: 18/20, unchanged.  Truncated frames: 0 deliveries, and the
+  retry never fires (their headers are intact).  Wrong-rung inputs are
+  structurally unaffected (header decodes -> no retry).
+- False-alarm recheck (100 noise-only r64-length windows): header 0,
+  **deliveries 0** -- integrity intact -- but CPU median **15.39 s** (max
+  17.63 s) vs the pre-committed 4.7 s noise-window budget (old median 3.92 s).
+  That is 82 % of r64 airtime: still real-time on the worst-case window, but
+  the 25 %-waste budget is broken.
+
+Disposition: the mechanism ships **gated off** (`Modem.retry_on_miss = False`
+by default; the test suite covers both paths).  Header-missed windows are the
+only payer, and real traffic pays nothing, but rewriting the 4.7 s budget is a
+link-policy decision, not a unilateral one.  The C++ parity port is deferred
+with adoption.
