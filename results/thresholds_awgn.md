@@ -6,7 +6,7 @@ Geometry bandwidth: **2742 Hz**.
 
 | MCS | mode | info rate | bandwidth | channel S/N | Eb/N0 | receiver S/N |
 |----:|------|----------:|----------:|------------:|------:|-------------:|
-| 0 | QPSK 1/4 r4 | 227 bps | 2742 Hz | -5.0 dB | 5.8 dB | 11.8 dB |
+| 0 | QPSK 1/4 r4 | 227 bps | 2742 Hz | -6.0 dB | 4.8 dB | 9.7 dB |
 | 1 | QPSK 1/8 L4 | 453 bps | 2742 Hz | -3.0 dB | 4.8 dB | 7.9 dB |
 | 2 | QPSK 1/4 L2 | 906 bps | 2742 Hz | 0.0 dB | 4.8 dB | 5.5 dB |
 | 3 | QPSK 1/3 | 1208 bps | 2742 Hz | 1.0 dB | 4.6 dB | 5.5 dB |
@@ -23,13 +23,35 @@ Geometry bandwidth: **2742 Hz**.
 | 14 | 64QAM 7/8 | 9516 bps | 2742 Hz | 20.0 dB | 14.6 dB | 20.1 dB |
 | 15 | 256QAM 5/6 | 12083 bps | 2742 Hz | 24.0 dB | 17.6 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12889 bps | 2742 Hz | 25.0 dB | 18.3 dB | 25.1 dB |
-| 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.0 dB | 5.8 dB | 15.0 dB |
+| 17 | QPSK 1/4 r8 | 113 bps | 2742 Hz | -8.5 dB | 5.3 dB | -7.8 dB |
 | 18 | QPSK 1/4 r16 | 57 bps | 2742 Hz | -12.0 dB | 4.8 dB | -12.3 dB |
 
-Rung 17 was measured in its own sweep against the same criterion (6 frames x 6
-blocks): the hr=8 header's convergence wall sits at -8.5 dB, just below the
-payload floor, so the threshold is payload-limited and the header never fails
-first. Under Watterson fading the rung reaches -6 dB (moderate) and -5 dB (poor).
+Rung 17 (r8) was measured in its own sweep against the same criterion
+(6 frames x 6 blocks): the hr=8 header's convergence wall sat at -8.5 dB, just
+below the payload floor, so the threshold was payload-limited and the header
+never failed first. Under Watterson fading the rung reaches -6 dB (moderate)
+and -5 dB (poor). Re-measured at 200 frames per point through the current
+receiver (deep-SNR rescue path + earliest-peak acquisition):
+
+    -7.0 dB   FER  0.0 %
+    -7.5 dB   FER  0.0 %
+    -8.0 dB   FER  2.5 %   (header 100 %)
+    -8.5 dB   FER  6.5 %   (header 100 %)  <- crossing
+    -9.0 dB   FER 10.0 %   (header 97.5 %, on the criterion's edge, not claimed)
+
+The rescue path's coherent header gain holds the hr=8 header at 100 % through
+-8.5 dB -- the old production convergence wall is gone -- so the threshold is
+payload-limited and moves -8.0 -> -8.5. Reported S/N at the threshold: -7.8 dB
+(median): at this depth the rescue estimator owns the frame and reads the
+channel honestly; above the threshold the production per-cell estimator still
+reads ~+13 dB.
+
+Rung 0 (r4) was re-measured under the same protocol: 0 % block FER through
+-5.0, 2.0 % at -5.5, 7.5 % at -6.0, 19.5 % at -6.5 -- the crossing moves
+-5.0 -> -6.0. The header holds 100 % through -6.0 (rescue), so this floor is
+payload-limited as well. Reported S/N at the threshold: +9.7 dB, still the
+production per-cell estimator's noise inflation -- rate control never targets
+repetition rungs from the estimate axis.
 
 Rung 18 (r16) was measured under the stricter protocol the reviews demanded:
 200 frames per point, through the integrated receiver including the deep-SNR

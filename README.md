@@ -424,7 +424,7 @@ From `python -m halcyon.bench --mode thresholds`
 
 | MCS | mode | raw info rate | channel S/N | receiver S/N |
 |----:|------|--------------:|------------:|-------------:|
-| 0 | QPSK 1/4 r4 | 227 bps | −5.0 dB | 11.8 dB |
+| 0 | QPSK 1/4 r4 | 227 bps | −6.0 dB | 9.7 dB |
 | 1 | QPSK 1/8 L4 | 453 bps | −3.0 dB | 7.9 dB |
 | 2 | QPSK 1/4 L2 | 906 bps | 0.0 dB | 5.5 dB |
 | 3 | QPSK 1/3 | 1 208 bps | 1.0 dB | 5.5 dB |
@@ -441,7 +441,7 @@ From `python -m halcyon.bench --mode thresholds`
 | 14 | 64QAM 7/8 | 9 516 bps | 20.0 dB | 20.1 dB |
 | 15 | 256QAM 5/6 | 12 083 bps | 24.0 dB | 24.1 dB |
 | 16 | 256QAM 8/9 | 12 889 bps | 25.0 dB | 25.1 dB |
-| 17 | QPSK 1/4 r8 | 113 bps | −8.0 dB | 15.0 dB |
+| 17 | QPSK 1/4 r8 | 113 bps | −8.5 dB | −7.8 dB |
 | 18 | QPSK 1/4 r16 | 57 bps | −12.0 dB | −12.3 dB |
 
 "Channel S/N" is the signal-to-noise ratio in the 2 742 Hz passband; "receiver
@@ -469,12 +469,15 @@ sensitive. The header now carries five bits of MCS, of which 19 of 32 are used.
 
 The first 17 rungs come from one sweep with the same ≤ 10 % block-error
 criterion, so `results/thresholds_awgn.md` and this table are the same
-measurement rather than two. The eighteenth — **QPSK ¼ r8, 113 bps at −8 dB** —
-was measured in its own sweep against the same criterion: the repetition floor
-doubled, the 2-symbol header goes out eight times, and the convergence wall
-(−8.5 dB, sliding ~2.5 dB per doubling) lands just below the payload floor, so
-the header never becomes the early limiter. Treat the table as ±1 dB:
-re-running it moves the QPSK rows most.
+measurement rather than two. Two rows were later re-measured at 200 frames per
+point under the current receiver — the deep-SNR rescue path plus
+earliest-peak acquisition: the first, **QPSK ¼ r4 at −6 dB** (was −5), and the
+eighteenth, **QPSK ¼ r8 at −8.5 dB** (was −8, inside the ±1 dB band of the
+re-run). Both are payload-limited now: the rescue path's coherent header gain
+holds the header at 100 % well past the old production convergence wall
+(−8.5 dB for hr=8), so the header never becomes the early limiter. The r8
+rung sends the 2-symbol header eight times and asks no new code to trust.
+Treat the table as ±1 dB: re-running it moves the QPSK rows most.
 
 The nineteenth — **QPSK ¼ r16, 57 bps at −12 dB** — is the one row not from a
 plain sweep. It is measured at 200 frames per point (the 6×6 protocol's ±1 dB

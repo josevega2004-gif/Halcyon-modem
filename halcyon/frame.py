@@ -144,7 +144,15 @@ MCS_TABLE: tuple[MCS, ...] = (
     # estimator is noise-loaded at low S/N, so rate control never targets these
     # modes from the estimator (see ``best_mcs``); the link steps down into them
     # after failures instead.
-    MCS(2, 1 / 4, "QPSK 1/4 r4", 11.8, -5.0, 4),
+    #
+    # Re-measured at 200 frames/point through the current receiver (deep-SNR
+    # rescue path + earliest-peak acquisition): 0 % block FER through -5.0,
+    # 2.0 % at -5.5, 7.5 % at -6.0, 19.5 % at -6.5 -- the crossing is -6.0 dB,
+    # a full decibel below the original 6x6 measurement.  The header never
+    # fails first (100 % through -6.0: the rescue path's coherent header gain
+    # holds it past the old production convergence wall), so this floor is
+    # payload-limited like the repetition rungs above it.
+    MCS(2, 1 / 4, "QPSK 1/4 r4", 9.7, -6.0, 4),
     MCS(2, 1 / 8, "QPSK 1/8 L4", 7.9, -3.0, 1, 4),
     MCS(2, 1 / 4, "QPSK 1/4 L2", 5.5, 0.0, 1, 2),
     MCS(2, 1 / 3, "QPSK 1/3", 5.5, 1.0),
@@ -187,17 +195,21 @@ MCS_TABLE: tuple[MCS, ...] = (
     # (moderate -6 dB, poor -5 dB), and an ACK for this rung inherits its
     # hr=8 header, so the ARQ loop closes at the floor (9/10 decoded at -8 dB).
     #
-    # The reported-S/N column reads ~15 dB at the threshold: the pilot
-    # estimator is noise-loaded like the floor's, and reads ~3 dB higher
-    # because the channel sits 3 dB lower.  So this rung is not an estimator
-    # target either -- best_mcs skips repetition rungs -- and the links reach
-    # it by stepping down from the floor (see ladder()/step_down()).
+    # Re-measured at 200 frames/point through the current receiver (deep-SNR
+    # rescue path + earliest-peak acquisition): 0 % block FER at -7.5, 2.5 %
+    # at -8.0, 6.5 % at -8.5, 10.0 % at -9.0 (on the criterion's edge, not
+    # claimed).  The rescue path's coherent header gain holds the hr=8 header
+    # at 100 % through -8.5 -- the old production convergence wall is gone --
+    # so the threshold is payload-limited and moves -8.0 -> -8.5.  The
+    # reported-S/N column at the threshold reads -7.8: at this depth the
+    # rescue estimator owns the frame and reads the channel honestly (above
+    # the threshold the production per-cell estimator still reads ~+13).
     #
     # Appended at index 17 so every existing rung keeps its MCS index (the
     # mcs field is 5 bits, slots 17-31 spare); an old receiver decodes the
     # header then rejects the unknown mcs, so this is additive and
     # wire-compatible.
-    MCS(2, 1 / 4, "QPSK 1/4 r8", 15.0, -8.0, 8),
+    MCS(2, 1 / 4, "QPSK 1/4 r8", -7.8, -8.5, 8),
     # Deep-sensitivity rung: the same (696,168) codeword tiled 16 times.
     # Each doubling of the repetition is worth about 3 dB of combining gain
     # and asks for no new code to trust -- the LDPC is never resized and the
