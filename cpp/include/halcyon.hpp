@@ -55,6 +55,10 @@ struct DecodeConfig {
   int osd_flips = 0;       // 0 = off, 2 = order-2 reprocessing after a failed BP
   int osd_window = 10;     // least-reliable information bits OSD may flip
   bool channel_llr = true; // scale each cell by 1/|H|^2 instead of one variance
+  // Adaptive time-model CIR equaliser (E11b item 1).  Default OFF: the
+  // per-cell chord interpolator stays the reference until the 200-frame
+  // revalidation lands -- see results/e11b_dispersion_campaign.md.
+  bool cir_equalize = false;
 };
 
 // A frame as the transmitter produced it, for tests and for the CLI.

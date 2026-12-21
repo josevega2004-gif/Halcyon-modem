@@ -90,6 +90,7 @@ void usage() {
       "         --iters N     payload BP iterations (default 40)\n"
       "         --osd-flips N OSD order after a failed BP (default 2 when enabled)\n"
       "         --llr M       channel (per-|H| scaling, default) or flat\n"
+      "         --cir          adaptive time-model CIR equaliser (E11b, gated)\n"
       "         --blocks N    bench payload size in blocks (default 4)\n");
 }
 
@@ -113,6 +114,7 @@ int main(int argc, char** argv) {
   int frames = 10;
   double snr = 3.0;
   bool fading = false;
+  bool cir = false;
   std::string decoder = "sumprod";
   std::string llr_mode = "channel";
 
@@ -149,6 +151,8 @@ int main(int argc, char** argv) {
       snr = std::atof(argv[++i]);
     } else if (key == "--fading") {
       fading = true;
+    } else if (key == "--cir") {
+      cir = true;
     } else {
       std::fprintf(stderr, "unknown option: %s\n", key.c_str());
       return 2;
@@ -162,6 +166,7 @@ int main(int argc, char** argv) {
     halcyon::DecodeConfig cfg;
     cfg.max_iter = iters;
     cfg.channel_llr = (llr_mode != "flat");
+    cfg.cir_equalize = cir;
     if (decoder == "ms" || decoder == "msosd") cfg.min_sum = true;
     if (decoder == "sposd" || decoder == "msosd") cfg.osd_flips = osd_flips;
     if (decoder != "sumprod" && decoder != "ms" && decoder != "sposd" &&
@@ -299,6 +304,32 @@ int main(int argc, char** argv) {
                               .c_str());
       }
       std::printf("%d/%d rungs round-trip\n", modem.rung_count() - bad, modem.rung_count());
+
+      // E11b item 1: the gated adaptive CIR equaliser (default OFF, --cir
+      // turns it on) must round-trip every rung on a clean channel too.
+      // This is the port's regression net: the three measured port bugs
+      // (missing nw factor in the normal equations, scalar-vs-per-cell var
+      // conventions, pooled-dof variance) each wreck the LLR scale and fail
+      // decoding here.
+      {
+        halcyon::DecodeConfig c2 = cfg;
+        c2.cir_equalize = true;
+        modem.set_decode(c2);
+        int badc = 0;
+        for (int i = 0; i < modem.rung_count(); ++i) {
+          const auto built = modem.build(payload, i);
+          const auto res = modem.receive(built.wave);
+          if (!(res.ok && res.payload == payload)) {
+            ++badc;
+            std::printf("CIR rung %d: FAIL header=%d snr=%+.1f\n", i,
+                        static_cast<int>(res.header_ok), res.snr_db);
+          }
+        }
+        modem.set_decode(cfg);
+        if (badc) ++bad;
+        std::printf("CIR equaliser: %d/%d rungs round-trip\n",
+                    modem.rung_count() - badc, modem.rung_count());
+      }
       return bad == 0 ? 0 : 1;
     }
 

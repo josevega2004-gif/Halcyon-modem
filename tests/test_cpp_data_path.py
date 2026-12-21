@@ -131,6 +131,55 @@ def test_shifted_onset_parity(tmp_path: Path) -> None:
     assert j["text"] == data.decode()
 
 
+def test_cir_parity_same_capture(tmp_path: Path) -> None:
+    """E11b item 1 cross-stack parity: a good-path frame the reference
+    per-cell equaliser misses but the adaptive time-model CIR equaliser
+    decodes (seeds 1000+s / 5000+s, mcs7@+8 good) must give the identical
+    payload from BOTH stacks -- the Python receive with cir_equalize on,
+    and the C++ binary with --cir on the same capture.  This is also the
+    port's regression net on dispersive fades: the three measured port
+    bugs (missing nw factor, var conventions, pooled dof) each wreck the
+    LLR scale and lose the frame."""
+    import json
+
+    import numpy as np
+
+    from halcyon.channel import make_channel
+    from halcyon.frame import chunk_bits
+    from halcyon.modem import Modem
+    from halcyon.ofdm import Phy
+
+    phy = Phy()
+    modem = Modem(phy)
+    idx = 7
+    cap = chunk_bits(phy, idx)
+    pick = None
+    for s in range(20):
+        data = (b"halcyon-cir parity 12345" * 4)[: cap // 8]
+        tx, _ = modem.build(data, idx, seq=s & 0xFF)
+        rx = make_channel("good", 8.0, seed=5000 + s, bandwidth_hz=phy.bandwidth_hz)(tx)
+        modem.cir_equalize = False
+        rb = modem.receive(rx)
+        modem.cir_equalize = True
+        rc = modem.receive(rx)
+        modem.cir_equalize = False
+        off_hit = bool(rb.ok and rb.payload == data)
+        on_hit = bool(rc.ok and rc.payload == data)
+        if not off_hit and on_hit:
+            pick = (s, data, rx)
+            break
+    assert pick is not None, "no frame where the CIR gate flips a miss to a hit"
+    s, data, rx = pick
+    iq = tmp_path / "cir.f32"
+    np.asarray(rx, np.complex64).tofile(iq)
+    out = _run("rx", "--in", str(iq), "--cir", cwd=tmp_path)
+    assert out.returncode == 0, out.stdout
+    j = json.loads(out.stdout)
+    assert j["ok"] and j["header_ok"], j
+    assert j["mcs"] == idx and j["seq"] == s & 0xFF
+    assert j["text"] == data.decode()
+
+
 def test_rungs_from_a_foreign_directory(tmp_path: Path) -> None:
     out = _run("rungs", cwd=tmp_path)
     assert out.returncode == 0, out.stderr

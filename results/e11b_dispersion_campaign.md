@@ -167,9 +167,17 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    + `Modem.cir_equalize = False`, dispatch at the three per-cell call sites,
    test pinning the measured gain (mcs7@+8 good: 4/20 off vs 16/20 on) and
    AWGN neutrality on the pinned threshold frame.
-2. **C++ parity** — port + the three regression tests from the port notes
-   (variance conventions, nw factor, pooled dof) + a cross-stack same-capture
-   parity test (E12 pattern).
+2. **C++ parity** — DONE: `Impl::cir_demodulate` (exact mirror, dispatched
+   at the top of `Impl::demodulate` so all four call sites follow the flag),
+   `DecodeConfig::cir_equalize` (default off) + `--cir` CLI.  Regression net:
+   the selftest now round-trips every rung twice (plain + CIR: 21/21 + 21/21)
+   and `test_cir_parity_same_capture` decodes one Python-made capture that the
+   reference equaliser misses with BOTH stacks.  Port bug found en route by
+   that net: the complex solver took its result vector by value, silently
+   returning the original rhs as the "solution" — clean-channel rungs still
+   decoded (flat gain, huge margin), only fading exposed it.  Timing on a
+   4.7 s noise-only window: 3.17 s plain vs 2.46 s with --cir, inside budget
+   with margin; no W2t fallback needed.
 3. **200-frame threshold revalidation on a THIRD seed family** (the fresh
    seeds influenced the rule design; rng 3000+s / ch 7000+s is the real
    confirmation), with the r64 −19.0 floor and the controls as pass/fail:

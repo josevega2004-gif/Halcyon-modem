@@ -555,6 +555,7 @@ struct Modem::Impl {
   std::vector<bool> has_code;
   std::vector<RungMeta> rungs;
   std::vector<std::vector<int>> perms;  // [rung][blocks-1]
+  bool cir_equalize = false;            // DecodeConfig sync (E11b item 1)
 
   const float* f32(size_t off) const {
     return reinterpret_cast<const float*>(blob.data() + off);
@@ -678,7 +679,270 @@ struct Modem::Impl {
     double snr_db = -99.0;
   };
 
+  // ---------------------------------------------------------------------
+  // Adaptive time-model CIR equaliser (E11b item 1).  Exact mirror of
+  // halcyon/ofdm.py Phy.cir_equalize: per sub-window, fit a delay-domain
+  // channel (13 taps at 1/(2B) spacing, 0..2.19 ms) whose complex tap gains
+  // follow a line over the sub-window, h_k(t) = a_k + b_k*beta -- the linear
+  // term tracks the 2-path interference pattern's rotation, which a static
+  // fit smears.  The sub-window size is selected by held-out pilot
+  // prediction error (every 4th pilot from index 3 is held out); W=8 wins
+  // only when its held-out error is strictly lower -- ties go to the smaller,
+  // drift-robust window.  Gated behind DecodeConfig::cir_equalize (default
+  // OFF); see results/e11b_dispersion_campaign.md.
+
+  // Complex Gaussian elimination with partial pivoting; result in b (by
+  // reference -- passing b by value silently returned the original rhs as
+  // the "solution" and only showed up on fading, where the wrong per-tap
+  // coefficients wreck the LLRs).
+  static bool cir_solve(std::vector<cpx> A, std::vector<cpx>& b) {
+    const int n = static_cast<int>(b.size());
+    for (int col = 0; col < n; ++col) {
+      int piv = col;
+      double best = std::abs(A[static_cast<size_t>(col) * n + col]);
+      for (int r = col + 1; r < n; ++r) {
+        const double v = std::abs(A[static_cast<size_t>(r) * n + col]);
+        if (v > best) {
+          best = v;
+          piv = r;
+        }
+      }
+      if (best < 1e-14) return false;
+      if (piv != col) {
+        for (int k = 0; k < n; ++k)
+          std::swap(A[static_cast<size_t>(col) * n + k],
+                    A[static_cast<size_t>(piv) * n + k]);
+        std::swap(b[col], b[piv]);
+      }
+      const cpx diag = A[static_cast<size_t>(col) * n + col];
+      for (int r = col + 1; r < n; ++r) {
+        const cpx f = A[static_cast<size_t>(r) * n + col] / diag;
+        if (f == cpx(0.0, 0.0)) continue;
+        for (int k = col; k < n; ++k)
+          A[static_cast<size_t>(r) * n + k] -=
+              f * A[static_cast<size_t>(col) * n + k];
+        b[r] -= f * b[col];
+      }
+    }
+    for (int r = n - 1; r >= 0; --r) {
+      cpx acc = b[r];
+      for (int k = r + 1; k < n; ++k)
+        acc -= A[static_cast<size_t>(r) * n + k] * b[k];
+      b[r] = acc / A[static_cast<size_t>(r) * n + r];
+    }
+    return true;
+  }
+
+  Demod cir_demodulate(const std::vector<cpx>& rx, int n_syms) const {
+    constexpr double kPi = 3.14159265358979323846;
+    const int S = n_syms, P = kPilots, D = kDataCarriers, K = 13;
+    Demod d;
+    d.X.assign(static_cast<size_t>(S) * D, cpx(0.0, 0.0));
+    d.hmag2.assign(static_cast<size_t>(S) * D, 0.0);
+    std::vector<cpx> Y(static_cast<size_t>(S) * kFft, cpx(0.0, 0.0));
+    std::vector<cpx> buf(kFft);
+    for (int s = 0; s < S; ++s) {
+      const size_t base = static_cast<size_t>(s) * kSymLen + kCp;
+      if (base + kFft > rx.size()) break;
+      for (int i = 0; i < kFft; ++i) buf[i] = rx[base + i];
+      fft(buf, false);
+      for (int i = 0; i < kFft; ++i)
+        Y[static_cast<size_t>(s) * kFft + i] = buf[i];
+    }
+    std::vector<cpx> Hp(static_cast<size_t>(S) * P);
+    for (int s = 0; s < S; ++s)
+      for (int p = 0; p < P; ++p)
+        Hp[static_cast<size_t>(s) * P + p] =
+            Y[static_cast<size_t>(s) * kFft + pilot_bins[p]] / pilot_syms[p];
+
+    // Python: bandwidth_hz = active.size * fs / n_fft with active the
+    // kPilots + kDataCarriers occupied bins.
+    const double bw = static_cast<double>(P + D) * kFs / kFft;
+    const double fp = static_cast<double>(kFs) / kFft;
+    std::vector<cpx> Vp(static_cast<size_t>(P) * K),
+        Vd(static_cast<size_t>(D) * K);
+    for (int p = 0; p < P; ++p)
+      for (int k = 0; k < K; ++k)
+        Vp[static_cast<size_t>(p) * K + k] = std::exp(cpx(
+            0.0, -2.0 * kPi * pilot_bins[p] * fp * k / (2.0 * bw)));
+    for (int dd = 0; dd < D; ++dd)
+      for (int k = 0; k < K; ++k)
+        Vd[static_cast<size_t>(dd) * K + k] = std::exp(cpx(
+            0.0, -2.0 * kPi * data_bins[dd] * fp * k / (2.0 * bw)));
+
+    auto betas = [](int nw, std::vector<double>& out) {
+      out.resize(nw);
+      const double c = (nw - 1) / 2.0;
+      const double den = std::max(c, 1e-9);
+      for (int j = 0; j < nw; ++j) out[j] = (j - c) / den;
+    };
+
+    // Least squares for [a;b] with per-tap line model, on the pilot subset
+    // `cols`.  The normal equations carry the nw factor: the rhs sums over
+    // symbols while V^H V is the per-symbol Gram (a missing nw scaled the
+    // fit ~nw x -- measured: reported snr -40 dB, every point 0/20).  The
+    // ridge uses the TOTAL pilot count like the Python (CIR_RIDGE*P*nw).
+    auto cir_fit = [&](const std::vector<cpx>& Hw, int nw,
+                       const std::vector<int>& cols) {
+      const int Pc = static_cast<int>(cols.size());
+      const double lam = 1e-2 * P * nw;
+      std::vector<cpx> S0(static_cast<size_t>(K) * K, cpx(0.0, 0.0));
+      for (int k1 = 0; k1 < K; ++k1)
+        for (int k2 = 0; k2 < K; ++k2) {
+          cpx acc(0.0, 0.0);
+          for (int q = 0; q < Pc; ++q)
+            acc += std::conj(Vp[static_cast<size_t>(cols[q]) * K + k1]) *
+                   Vp[static_cast<size_t>(cols[q]) * K + k2];
+          S0[static_cast<size_t>(k1) * K + k2] = acc;
+        }
+      std::vector<double> beta;
+      betas(nw, beta);
+      double m1 = 0.0, m2 = 0.0;
+      for (double v : beta) {
+        m1 += v;
+        m2 += v * v;
+      }
+      const int n = 2 * K;
+      std::vector<cpx> A(static_cast<size_t>(n) * n, cpx(0.0, 0.0));
+      std::vector<cpx> rhs(n, cpx(0.0, 0.0));
+      for (int i = 0; i < K; ++i)
+        for (int j = 0; j < K; ++j) {
+          const cpx s0 = static_cast<double>(nw) * S0[static_cast<size_t>(i) * K + j];
+          A[static_cast<size_t>(i) * n + j] += s0;
+          A[static_cast<size_t>(i) * n + K + j] += m1 * s0;
+          A[static_cast<size_t>(K + i) * n + j] += m1 * s0;
+          A[static_cast<size_t>(K + i) * n + K + j] += m2 * s0;
+        }
+      for (int i = 0; i < n; ++i)
+        A[static_cast<size_t>(i) * n + i] += lam;
+      for (int s = 0; s < nw; ++s)
+        for (int k = 0; k < K; ++k) {
+          cpx r(0.0, 0.0);
+          for (int q = 0; q < Pc; ++q)
+            r += std::conj(Vp[static_cast<size_t>(cols[q]) * K + k]) *
+                 Hw[static_cast<size_t>(s) * Pc + q];
+          rhs[k] += r;
+          rhs[K + k] += beta[s] * r;
+        }
+      std::vector<cpx> a(K), b(K);
+      if (cir_solve(A, rhs)) {
+        for (int k = 0; k < K; ++k) {
+          a[k] = rhs[k];
+          b[k] = rhs[K + k];
+        }
+      }
+
+      // Unreachable with the ridge (basis columns are unit modulus, so the
+      // Gram is diagonally dominated): a zero fit degrades gracefully to a
+      // floored-division null rather than propagating garbage.
+      return std::make_pair(a, b);
+    };
+
+    std::vector<int> val_p, tr_p, all_p(P);
+    for (int p = 0; p < P; ++p) {
+      all_p[p] = p;
+      if (p >= 3 && (p - 3) % 4 == 0) val_p.push_back(p);
+      else tr_p.push_back(p);
+    }
+    auto heldout = [&](int w) {
+      double tot = 0.0;
+      int cnt = 0;
+      for (int s0 = 0; s0 < S; s0 += w) {
+        const int nw = std::min(w, S - s0);
+        if (nw < 2) continue;
+        std::vector<cpx> Hw(static_cast<size_t>(nw) * tr_p.size());
+        for (int j = 0; j < nw; ++j)
+          for (size_t q = 0; q < tr_p.size(); ++q)
+            Hw[static_cast<size_t>(j) * tr_p.size() + q] =
+                Hp[static_cast<size_t>(s0 + j) * P + tr_p[q]];
+        const auto ab = cir_fit(Hw, nw, tr_p);
+        std::vector<double> beta;
+        betas(nw, beta);
+        double err = 0.0;
+        for (int j = 0; j < nw; ++j)
+          for (int p : val_p) {
+            cpx pred(0.0, 0.0);
+            for (int k = 0; k < K; ++k)
+              pred += (ab.first[k] + beta[j] * ab.second[k]) *
+                      Vp[static_cast<size_t>(p) * K + k];
+            err += std::norm(Hp[static_cast<size_t>(s0 + j) * P + p] - pred);
+          }
+        tot += err / (nw * static_cast<double>(val_p.size()));
+        ++cnt;
+      }
+      return cnt > 0 ? tot / cnt : 0.0;
+    };
+    int wsel = 2;
+    if (S >= 4 && heldout(8) < heldout(2)) wsel = 8;
+
+    std::vector<cpx> Hd(static_cast<size_t>(S) * D);
+    std::vector<double> resid(static_cast<size_t>(S) * P, 0.0);
+    for (int s0 = 0; s0 < S; s0 += wsel) {
+      const int nw = std::min(wsel, S - s0);
+      std::vector<cpx> Hw(static_cast<size_t>(nw) * P);
+      for (int j = 0; j < nw; ++j)
+        for (int p = 0; p < P; ++p)
+          Hw[static_cast<size_t>(j) * P + p] = Hp[static_cast<size_t>(s0 + j) * P + p];
+      const auto ab = cir_fit(Hw, nw, all_p);
+      std::vector<double> beta;
+      betas(nw, beta);
+      for (int j = 0; j < nw; ++j) {
+        for (int dd = 0; dd < D; ++dd) {
+          cpx hj(0.0, 0.0);
+          for (int k = 0; k < K; ++k)
+            hj += (ab.first[k] + beta[j] * ab.second[k]) *
+                  Vd[static_cast<size_t>(dd) * K + k];
+          Hd[static_cast<size_t>(s0 + j) * D + dd] = hj;
+        }
+        for (int p = 0; p < P; ++p) {
+          cpx model(0.0, 0.0);
+          for (int k = 0; k < K; ++k)
+            model += (ab.first[k] + beta[j] * ab.second[k]) *
+                     Vp[static_cast<size_t>(p) * K + k];
+          resid[static_cast<size_t>(s0 + j) * P + p] =
+              std::norm(Hp[static_cast<size_t>(s0 + j) * P + p] - model);
+        }
+      }
+    }
+
+    // Pooled residual variance with the 2K dof correction (S*P residuals,
+    // 2K fitted parameters); per-cell variance in the SAME hp2 convention as
+    // the Python (mixing hp2 and hpow scales the LLRs ~13x -- measured).
+    double rsum = 0.0;
+    for (double v : resid) rsum += v;
+    const double sp = static_cast<double>(S) * P;
+    const double var_h =
+        (sp > 0 ? rsum / sp : 0.0) * sp / std::max(sp - 2.0 * K, 1.0);
+    double hpow = 0.0;
+    for (const cpx& h : Hp) hpow += std::norm(h);
+    hpow = sp > 0 ? hpow / sp : 1.0;
+    if (hpow <= 0.0) hpow = 1.0;
+    const double var = std::max(var_h / hpow, 1e-12);
+    double hp2 = 0.0;
+    for (const cpx& h : Hd) hp2 += std::norm(h);
+    hp2 /= std::max<size_t>(1, static_cast<size_t>(S) * D);
+    if (hp2 <= 0.0) hp2 = 1.0;
+    d.var_c.assign(static_cast<size_t>(S) * D, 0.0);
+    for (int s = 0; s < S; ++s)
+      for (int dd = 0; dd < D; ++dd) {
+        const size_t at = static_cast<size_t>(s) * D + dd;
+        const cpx h = Hd[at];
+        const cpx denom = std::abs(h) < 1e-12 ? cpx(1e-12, 0.0) : h;
+        d.X[at] = Y[static_cast<size_t>(s) * kFft + data_bins[dd]] / denom;
+        const double h2 = std::norm(h);
+        d.hmag2[at] = h2;
+        d.var_c[at] = var * hp2 / std::max(h2, hp2 * 1e-3);
+      }
+    double post = 0.0;
+    for (const cpx& x : d.X) post += std::norm(x);
+    post /= std::max<size_t>(1, d.X.size());
+    d.snr_db = 10.0 * std::log10(std::max(post / var - 1.0, 1e-4));
+    d.var = var;
+    return d;
+  }
+
   Demod demodulate(const std::vector<cpx>& rx, int n_syms) const {
+    if (cir_equalize) return cir_demodulate(rx, n_syms);
     Demod d;
     d.X.assign(static_cast<size_t>(n_syms) * kDataCarriers, cpx(0.0, 0.0));
     d.hmag2.assign(static_cast<size_t>(n_syms) * kDataCarriers, 0.0);
@@ -1650,6 +1914,7 @@ void Modem::set_decode(const DecodeConfig& cfg) {
   decode_cfg_.ms_scale = clampd(decode_cfg_.ms_scale, 0.1, 1.2);
   decode_cfg_.osd_flips = std::max(0, std::min(2, decode_cfg_.osd_flips));
   decode_cfg_.osd_window = std::max(1, decode_cfg_.osd_window);
+  impl_->cir_equalize = decode_cfg_.cir_equalize;
 }
 
 Built Modem::build(const std::string& text, int mcs_i, int seq) const {
