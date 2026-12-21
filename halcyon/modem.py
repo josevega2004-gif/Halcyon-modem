@@ -89,6 +89,16 @@ class Modem:
         # header-missed windows (15.4 s median, numpy), so a Python-hosted
         # deployment that cannot afford that sets the flag False.
         self.retry_on_miss = True
+        # Gated adaptive time-model CIR equaliser (E11b item 1, results/
+        # e11b_dispersion_campaign.md): sub-window delay-domain fits with a
+        # per-tap line model, held-out-selected between W=2 and W=8.  Measured
+        # on healthy rungs under the good path (full decode /20, two seed
+        # families): mcs7@+8 4->16, 16QAM-3/4@+12 0->18..20; moderate never
+        # below base (worst -1); AWGN identical; deep points unchanged.  OFF
+        # by default: the production chord interpolator stays until the C++
+        # port and the 200-frame revalidation land, then the default is a
+        # deployment decision.
+        self.cir_equalize = False
         n_h = self.phy.header_syms * self.phy.n_data * 2
         self.header_n = n_h
         self.header_k = n_h // 4
@@ -295,6 +305,16 @@ class Modem:
             hdr_wave = np.tile(hdr_wave, min_rep)
         return np.concatenate([self.phy.preamble, hdr_wave])
 
+    def _demod_cell(self, rx, n_syms):
+        """Per-cell equalisation with the CIR variant behind the gate.
+
+        Returns the same (X, var, snr) contract as demodulate(per_cell=True);
+        the gated path is Phy.cir_equalize (per-cell variance, same units).
+        """
+        if self.cir_equalize:
+            return self.phy.cir_equalize(rx, n_syms)
+        return self.phy.demodulate(rx, n_syms, per_cell=True)
+
     def _rescue_header(
         self, rx: np.ndarray, h_off: int
     ) -> tuple[dict, float, float, int] | None:
@@ -463,9 +483,7 @@ class Modem:
             # as confident wrong bits.  On channel.py's moderate path a 6-block
             # burst that lost its header decoded zero blocks, so this was the
             # limiting path on fading, not the payload.
-            Xh, var_h, snr_h = self.phy.demodulate(
-                rx[h_off : h_off + span], hs * hr, per_cell=True
-            )
+            Xh, var_h, snr_h = self._demod_cell(rx[h_off : h_off + span], hs * hr)
             llr_h = self.phy.symbols_to_llr(Xh, 2, var_h)
             if hr > 1:
                 llr_h = llr_h.reshape(hr, llr_h.size // hr).sum(axis=0)
@@ -621,8 +639,8 @@ class Modem:
                 )
                 info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))
                 if not ok.any():
-                    X, var, snr = self.phy.demodulate(
-                        rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
+                    X, var, snr = self._demod_cell(
+                        rx[p_off : p_off + n_syms * sym_len], n_syms
                     )
                     info2, ok2, parts2 = _decode(
                         self.phy.symbols_to_llr(X, _mode.bps, var)
@@ -633,8 +651,8 @@ class Modem:
             else:
                 # per_cell: judge each cell by its own |H|^2, so a faded carrier
                 # does not reach the decoder as a confident wrong bit (as in cpp/).
-                X, var, snr = self.phy.demodulate(
-                    rx[p_off : p_off + n_syms * sym_len], n_syms, per_cell=True
+                X, var, snr = self._demod_cell(
+                    rx[p_off : p_off + n_syms * sym_len], n_syms
                 )
                 res.snr_db = snr if np.isfinite(snr) else snr_h
                 info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))

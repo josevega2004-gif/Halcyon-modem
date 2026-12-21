@@ -145,7 +145,45 @@ worst-case tolerance (−1 at one point) ✓; good-path gains ≥75% of W8t
 (100% and 95%) ✓; AWGN identical (40/40, 40/40, 15/15 at r64@−19) ✓; deep
 gate point unchanged (1=1) ✓; mod_fast control −2 (graceful) ✓.
 **Adaptive W2/W8 is the adoption candidate**; W2-timed alone is the simpler
-fallback if the selection machinery is judged not worth porting.
+fallback if the selection machinery is judged not worth porting (fair share
+of the W8t good-path gain: ~50–82% by point — 57%/74% on fresh seeds,
+82%/50% on first seeds; the earlier "~85%" summary was wrong).
+
+### Tie-rule sensitivity (review: "ties → W8 defaults to the riskier fit")
+
+Three rules measured on 9 points × 20 frames (incl. both Doppler controls):
+t8 (current, tie→W8 within 2%), t2 (strict: W8 only when its held-out error
+is lower), m9 (W8 only when 10% lower).  Ties are rare — 0–3 windows per 20
+frames even at high SNR — so the risk barely materialises.  t2 ≡ t8 at every
+point (good 16/16, 20/20, 20/20; moderate identical; controls identical);
+m9 sacrifices good-path gain (16 vs 20 at 16QAM-3/4@+12) with no safety
+benefit beyond t2.  **t2 ships** (implemented in Python as the gate rule).
+Selection behaves correctly everywhere: moderate/controls pick W2 in 18–20
+of 20 windows, good-path picks W8 in 17–19 of 20.
+
+### Staging plan (green-lit 2026-12-20, default does NOT flip until stage 4)
+
+1. **Python per-cell path behind a flag, default off** — DONE: `Phy.cir_equalize`
+   + `Modem.cir_equalize = False`, dispatch at the three per-cell call sites,
+   test pinning the measured gain (mcs7@+8 good: 4/20 off vs 16/20 on) and
+   AWGN neutrality on the pinned threshold frame.
+2. **C++ parity** — port + the three regression tests from the port notes
+   (variance conventions, nw factor, pooled dof) + a cross-stack same-capture
+   parity test (E12 pattern).
+3. **200-frame threshold revalidation on a THIRD seed family** (the fresh
+   seeds influenced the rule design; rng 3000+s / ch 7000+s is the real
+   confirmation), with the r64 −19.0 floor and the controls as pass/fail:
+   AWGN, flat_dop, mod_fast at +10 and +12, and the deep gate points.
+4. **Real-capture validation, then the default decision.**  Caveat recorded
+   per review: the VAC fixtures come from mono SSB bridges — if they are
+   loopback recordings rather than real fading-path captures they validate
+   plumbing, not the channel model; check each fixture for measurable
+   multipath/Doppler first and say so in the docs if none has it.
+
+Cost check owed before the C++ commit: adaptive = two held-out fits + final
+fit per window; C++ noise-window timing must stay inside the 4.7 s budget
+(3.5 s median baseline).  If the margin gets tight, W2t (no selection
+machinery) is the fallback.
 
 **Port notes for any future C++ work:** (1) LLR scale conventions differ 13×
 between the scalar (rescue) and per-cell paths — mixing them diverges the

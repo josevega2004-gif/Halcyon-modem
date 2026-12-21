@@ -423,6 +423,128 @@ class Phy:
         snr_db = 10.0 * np.log10(max(post / var - 1.0, 1e-4))
         return X, var, snr_db
 
+    # --------------------------------------------------------------------
+    # Adaptive time-model CIR equaliser (E11b item 1).  Gated behind
+    # Modem.cir_equalize (default False): the production per-cell chord
+    # interpolator stays the default until the C++ port and the 200-frame
+    # revalidation land -- see results/e11b_dispersion_campaign.md.
+
+    CIR_TAPS = 13   # 0..2.19 ms at 1/(2B) spacing: covers the 1-2 ms echoes
+    CIR_RIDGE = 1e-2
+
+    @staticmethod
+    def _cir_fit(Hw, beta, V, lam):
+        """Least squares for the per-tap line model h_k(t) = a_k + b_k*beta.
+
+        Hw is (nw, P) pilot channel samples, beta the normalised symbol times
+        in [-1, 1], V the (P, K) pilot delay dictionary, lam the ridge.  The
+        normal equations must carry the nw factor: rhs sums over symbols while
+        V^H V is the per-symbol Gram (a missing nw scaled the fit ~nw x --
+        measured: reported snr -40 dB, every point 0/20).
+        """
+        nw = Hw.shape[0]
+        K = V.shape[1]
+        m1 = float(beta.sum())
+        m2 = float((beta ** 2).sum())
+        S0 = V.conj().T @ V
+        A = nw * np.block([[S0, m1 * S0], [m1 * S0, m2 * S0]])
+        A[np.diag_indices_from(A)] += lam
+        VHp = V.conj().T @ Hw.T
+        c = np.linalg.solve(A, np.concatenate([VHp.sum(axis=1), VHp @ beta]))
+        return c[:K], c[K:]
+
+    def cir_equalize(self, rx, n_syms):
+        """(X, var_cell (S,D), snr_db): sub-window CIR with a per-tap time model.
+
+        Same contract as demodulate(per_cell=True).  Each sub-window fits a
+        delay-domain channel (CIR_TAPS taps at 1/(2B)) whose complex tap gains
+        follow a line over the sub-window, h_k(t) = a_k + b_k*t -- the linear
+        term tracks the 2-path interference pattern's rotation, which a static
+        fit smears (measured: a static W=8 fit loses on Doppler alone, 16->9
+        at fd=1 Hz with no delay spread; the line model recovers parity).
+
+        Sub-window size is selected per window by held-out pilot prediction
+        error between W=2 and W=8 (every 4th pilot held out); W=8 wins only
+        when its held-out error is strictly lower -- ties go to the smaller,
+        more drift-robust window (ties measured rare, 0-3 windows per 20
+        frames; the strict rule matched the tie-to-W8 rule at every battery
+        point and is the one that ships).
+
+        Measured (20 frames/point, two seed families): good-path full decode
+        mcs7@+8 4->16, 16QAM-3/4@+12 0->18..20; moderate never below base
+        (worst -1); AWGN identical; deep points unchanged (they are
+        estimation-noise-bound: a K-tap fit at -13 dB channel S/N carries
+        ~1.4*|H| error vs the flat gain's ~0.1*|H|).
+        """
+        rx = np.asarray(rx)
+        Y = np.empty((n_syms, self.n_fft), dtype=complex)
+        for s in range(n_syms):
+            seg = rx[s * self.sym_len + self.cp : s * self.sym_len + self.sym_len]
+            if seg.size < self.n_fft:
+                Y[s] = 0.0
+                continue
+            Y[s] = np.fft.fft(seg)
+        Hp = Y[:, self.pilots] / self.pilot_syms[None, :]  # (S, P)
+        tau = np.arange(self.CIR_TAPS) / (2.0 * self.bandwidth_hz)
+        fp = self.fs / self.n_fft
+        Vp = np.exp(-2j * np.pi * np.outer(self.pilots * fp, tau))
+        Vd = np.exp(-2j * np.pi * np.outer(self.data * fp, tau))
+        P = len(self.pilots)
+        S = n_syms
+
+        def betas(nw):
+            idx = np.arange(nw)
+            return (idx - (nw - 1) / 2.0) / max((nw - 1) / 2.0, 1e-9)
+
+        # held-out selection between W=2 and W=8
+        w = 2
+        if S >= 4:
+            val = np.arange(3, P, 4)
+            tr = np.setdiff1d(np.arange(P), val)
+
+            def heldout(ww):
+                tot = 0.0
+                cnt = 0
+                for s0 in range(0, S, ww):
+                    nw = min(ww, S - s0)
+                    if nw < 2:
+                        continue
+                    Hw = Hp[s0 : s0 + nw, tr]
+                    a, b = self._cir_fit(Hw, betas(nw), Vp[tr],
+                                         self.CIR_RIDGE * P * nw)
+                    pred = np.array(
+                        [Vp[val] @ (a + betas(nw)[j] * b) for j in range(nw)]
+                    )
+                    tot += float(np.mean(np.abs(Hp[s0 : s0 + nw][:, val] - pred) ** 2))
+                    cnt += 1
+                return tot / max(cnt, 1)
+
+            if heldout(8) < heldout(2):
+                w = 8
+
+        # final fits on all pilots, equalise, pooled residual variance
+        Hd = np.empty((S, len(self.data)), dtype=complex)
+        resid = []
+        for s0 in range(0, S, w):
+            nw = min(w, S - s0)
+            beta = betas(nw)
+            a, b = self._cir_fit(Hp[s0 : s0 + nw], beta, Vp,
+                                 self.CIR_RIDGE * P * nw)
+            for j in range(nw):
+                Hj = a + beta[j] * b
+                Hd[s0 + j] = Hj @ Vd.T
+                resid.append(np.abs(Hp[s0 + j] - Vp @ Hj) ** 2)
+        resid = np.concatenate([r.ravel() for r in resid])
+        var_h = float(resid.mean() * (S * P) / max(S * P - 2 * self.CIR_TAPS, 1))
+        hpow = float(np.mean(np.abs(Hp) ** 2)) or 1.0
+        var = max(var_h / hpow, 1e-12)
+        X = Y[:, self.data] / np.where(np.abs(Hd) < 1e-12, 1e-12, Hd)
+        post = float(np.mean(np.abs(X) ** 2))
+        snr_db = 10.0 * np.log10(max(post / var - 1.0, 1e-4))
+        h2 = np.abs(Hd) ** 2
+        hp2 = float(np.mean(h2)) or 1.0
+        return X, var * hp2 / np.maximum(h2, hp2 * 1e-3), snr_db
+
     # -------------------------------------------------------------------- sync
     def acquire(
         self,

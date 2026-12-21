@@ -371,3 +371,44 @@ def test_a_header_claiming_more_blocks_than_the_format_allows_is_refused(monkeyp
         lambda bits: {**real(bits), "blocks": MAX_BLOCKS + 1},
     )
     assert not m.receive(tx).header_ok
+
+
+def test_cir_equalize_gate_good_path():
+    """Gated adaptive CIR equaliser (E11b item 1, results/
+    e11b_dispersion_campaign.md): behind ``Modem.cir_equalize``, default off.
+    Measured on the good path (20 frames, seeds 1000+s / 5000+s): full decode
+    mcs7@+8 is 4/20 with the flag off and 16/20 on.  The pinned AWGN
+    threshold frame must decode identically either way (neutrality)."""
+    idx = 7
+    off = on = 0
+    for s in range(20):
+        rng = np.random.default_rng(1000 + s)
+        cap = chunk_bits(PHY, idx)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, idx, seq=s & 0xFF)
+        rx = make_channel("good", 8.0, seed=5000 + s,
+                          bandwidth_hz=PHY.bandwidth_hz)(tx)
+        MODEM.cir_equalize = False
+        rb = MODEM.receive(rx)
+        MODEM.cir_equalize = True
+        rc = MODEM.receive(rx)
+        off += bool(rb.ok and rb.payload == data)
+        on += bool(rc.ok and rc.payload == data)
+    MODEM.cir_equalize = False
+    assert off <= 8, off  # measured 4
+    assert on >= 12, on  # measured 16
+    assert on > off
+    # AWGN neutrality on the pinned r32@-16.0 threshold frame
+    rng = np.random.default_rng(1000)
+    cap = chunk_bits(PHY, 19)
+    data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+    tx, _ = MODEM.build(data, 19, seq=0)
+    rx = make_channel("awgn", -16.0, seed=5000,
+                      bandwidth_hz=PHY.bandwidth_hz)(tx)
+    MODEM.cir_equalize = False
+    rb = MODEM.receive(rx)
+    MODEM.cir_equalize = True
+    rc = MODEM.receive(rx)
+    MODEM.cir_equalize = False
+    assert rb.ok and rc.ok
+    assert rb.payload == rc.payload == data
