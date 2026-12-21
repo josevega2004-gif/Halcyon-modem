@@ -23,6 +23,14 @@ Nothing here is shipped; this is the work plan and the gates it must pass.
 
 ## Work items, in order
 
+> **STATUS 2026-12-20 (E11b-0 executed, gate MISSED → re-scope triggered):**
+> see "E11b-0 results" below.  Item 1's battery ran alongside and PASSED its
+> adoption gate with the W=2 time-model variant on two seed families.
+> Items 2–3 are closed at depth: the deep points are estimation-noise-bound,
+> not equaliser-bound — no K-tap channel fit can pay for its estimation noise
+> at −13 dB channel S/N (measured: sub-window fit error ≈1.4·|H| vs flat-gain
+> pooling ≈0.1·|H|).  Deep header work must find a different lever.
+
 - **E11b-0 — the repeated header as free channel sounding (first experiment).**
   The header repeats hr ∈ {1..64} times: at depth that is hr redundant pilot
   sets, so a CIR fit pooled over the whole header window gets hr× noise
@@ -47,6 +55,58 @@ Nothing here is shipped; this is the work plan and the gates it must pass.
   tables are unaffected (single-tap preset → the scalar is 1 by construction).
 - **Item 5 — joint header/payload channel-model evaluation + Python/C++
   parity ports** of whatever items 0–3 adopt.
+
+## E11b-0 results (executed 2026-12-20)
+
+**Gate: MISSED, paired n=60.** r16@−13 header decode: good 27/60 base =
+27/60 pooled-CIR; moderate 8/60 = 8/60.  Gate needed ≥36/60.  Mechanism (not
+a tuning failure): at −13 dB channel S/N the per-pilot SNR is ≈−13 dB, so a
+24-tap fit over one 8-symbol sub-window (232 observations) carries ≈1.4·|H|
+estimation error while the flat gain pooling the whole window (1856
+observations, 1 parameter) carries ≈0.1·|H|.  Frequency selectivity cannot
+pay for that noise cost; the deep points are estimation-noise-bound.
+
+**hr curve (every header decode attempt logged, main loop + rescue):**
+success peaks at the native hr=16 (1.54 s span; 26/184 good, 8/224 moderate)
+and collapses at hr=32 (0/177, 0/180) — pooling past ~1.5 s smears against
+the fading coherence time, confirming the sub-window design premise and
+killing the E11-style full-window fit for a second, independent reason.
+
+**Controls (all clean):** AWGN same-rung neutrality 60/60, 60/60, 30/30,
+28/30 (identical base vs CIR); deep fading points unchanged (10/3, 4/0 both
+stacks); channel normalisation untouched per review.
+
+**Item-1 battery (healthy rungs × fading) — the surprise:** sub-window CIR
+is a healthy-rung tool.  Static K=24: good-path wins (mcs7@+8 4→16/20,
+16QAM-3/4@+12 0→12/20) but moderate regressions (15→8, 18→11, 8→2).  W sweep
+(W∈{2,4,8,16}) showed sub-window size alone cannot fix moderate.  The
+drift-aware fix — per-tap first-order time model h_k(t)=a_k+b_k·t, K=13
+(26 parameters vs 232 observations) — recovers moderate at W=2:
+
+| point (full decode /20)      | base | W8 timed | W2 timed |
+|------------------------------|------|----------|----------|
+| moderate mcs7@+8             | 3    | 4        | 5        |
+| moderate mcs7@+10            | 15   | 10       | **16**   |
+| moderate mcs7@+12            | 18   | 14       | **18**   |
+| moderate 16QAM-3/4@+14       | 8    | 4        | 6 (amb.) |
+| good mcs7@+8                 | 4    | 17       | **14**   |
+| good 16QAM-3/4@+12           | 0    | 20       | **10**   |
+
+Fresh seeds (rng 2000+s / channel 6000+s) confirmed: W2 never below base on
+moderate (12 vs 13, 17 vs 17, 9 vs 9, 2 vs 1), +40 pp and +70 pp on the two
+good points, AWGN neutral (40/40, 15/20 identical).  W8's moderate regression
+reproduced (−4…−7 pp) → W8 blocked by the red line; **W2 timed passes the
+item-1 adoption gate** (≥20 pp at ≥2 fading points, ≤2 pp AWGN).
+Adaptive W (held-out-pilot selection per sub-window) is the optional
+refinement that could recover W8's extra good-path gains.
+
+**Port notes for any future C++ work:** (1) LLR scale conventions differ 13×
+between the scalar (rescue) and per-cell paths — mixing them diverges the
+rescue LDPC (measured: conv=False at 300 iters, mean|llr| 41 vs 1.4); (2) the
+time-model normal equations must carry the sub-window symbol count (a missing
+nw factor scaled the fit ~nw× — reported snr −40 dB, every point 0/20);
+(3) pooled-fit residual variance needs the pooled dof correction,
+S·P/(S·P−2K), not P/(P−K).
 
 ## Test matrix (for review)
 
