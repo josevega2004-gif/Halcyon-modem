@@ -67,10 +67,16 @@ observations, 1 parameter) carries ≈0.1·|H|.  Frequency selectivity cannot
 pay for that noise cost; the deep points are estimation-noise-bound.
 
 **hr curve (every header decode attempt logged, main loop + rescue):**
-success peaks at the native hr=16 (1.54 s span; 26/184 good, 8/224 moderate)
-and collapses at hr=32 (0/177, 0/180) — pooling past ~1.5 s smears against
-the fading coherence time, confirming the sub-window design premise and
-killing the E11-style full-window fit for a second, independent reason.
+success peaks at the native hr=16 (1.54 s span; 26/184 good, 8/224 moderate).
+The hr=32 zeros (0/177, 0/180) are a **mechanical artifact, not coherence
+smear** — correction after review: `_rescue_header` tries every hr in the MCS
+table descending, so on an r16 frame the hr=32/64 windows extend past the
+transmitted 16-copy header into payload/noise and are CRC-doomed by
+construction.  What survives: convergence occurs only at the hr matching the
+transmitted geometry (by definition), and the sub-window design premise
+stands on the healthy-rung results below.  A clean smear test beyond native hr
+would need a synthetic hr=32 transmission with varied pooling spans — recorded
+as optional, not run.
 
 **Controls (all clean):** AWGN same-rung neutrality 60/60, 60/60, 30/30,
 28/30 (identical base vs CIR); deep fading points unchanged (10/3, 4/0 both
@@ -100,13 +106,57 @@ item-1 adoption gate** (≥20 pp at ≥2 fading points, ≤2 pp AWGN).
 Adaptive W (held-out-pilot selection per sub-window) is the optional
 refinement that could recover W8's extra good-path gains.
 
+### Refinement: adaptive W2/W8 selection (executed 2026-12-20, review-gated)
+
+W4-timed was measured first (cheapest test per review): **identical to W8 at
+every battery point** — the healthy-rung payload windows are 4 symbols, so
+min(4,4)=min(8,4)=4 and the two strategies are the same single fit.  It
+therefore fails the pre-committed criteria (moderate below base, as W8).
+The bounded refinement then ran: held-out-pilot selection (22 train / 7 held
+out, every 4th pilot) between the W2 and W8 time-model strategies, per
+demodulate window; ties within 2% prefer W8.
+
+**Controls (the review's two additions, experiment-local presets):**
+
+| control | base | W2t | W8t | adapt |
+|---|---|---|---|---|
+| flat_dop (1 tap, fd 1 Hz, no spread) @+12 | 16 | 16 | **9** | 16 |
+| mod_fast (moderate geometry, fd ×1.5 = 1.5 Hz) @+10 | 12 | 13 | **4** | 13 |
+| mod_fast @+12 | 16 | 16 | **6** | 16 |
+
+W8-timed fails on Doppler alone — no delay spread needed — while W2/adaptive
+degrade gracefully past the preset envelope.  The linear-in-time model's
+validity range is comfortable at W=2 (0.38 s… 0.096 s sub-windows) and the
+failure mode beyond it is parity-with-base, not catastrophe.
+
+**Fresh seeds (rng 2000+s / ch 6000+s), adaptive vs base:**
+
+| point (full /20) | base | adapt | (W2t / W8t for reference) |
+|---|---|---|---|
+| moderate mcs7@+8 | 1 | 2 | 2 / 0 |
+| moderate mcs7@+10 | 13 | 12 | 12 / 9 |
+| moderate mcs7@+12 | 17 | 17 | 17 / 11 |
+| moderate 16QAM-3/4@+14 | 9 | 9 | 9 / 2 |
+| good mcs7@+8 | 0 | **14** | 8 / 14 |
+| good 16QAM-3/4@+12 | 0 | **18** | 14 / 19 |
+
+Pre-committed criteria verdict: moderate not below base within the W2t
+worst-case tolerance (−1 at one point) ✓; good-path gains ≥75% of W8t
+(100% and 95%) ✓; AWGN identical (40/40, 40/40, 15/15 at r64@−19) ✓; deep
+gate point unchanged (1=1) ✓; mod_fast control −2 (graceful) ✓.
+**Adaptive W2/W8 is the adoption candidate**; W2-timed alone is the simpler
+fallback if the selection machinery is judged not worth porting.
+
 **Port notes for any future C++ work:** (1) LLR scale conventions differ 13×
 between the scalar (rescue) and per-cell paths — mixing them diverges the
 rescue LDPC (measured: conv=False at 300 iters, mean|llr| 41 vs 1.4); (2) the
 time-model normal equations must carry the sub-window symbol count (a missing
 nw factor scaled the fit ~nw× — reported snr −40 dB, every point 0/20);
 (3) pooled-fit residual variance needs the pooled dof correction,
-S·P/(S·P−2K), not P/(P−K).
+S·P/(S·P−2K), not P/(P−K).  Items (1)–(3) are regression tests for the port
+(review note).  (4) Validation on recorded real-path captures would inform
+more than another preset round (review note) — the VAC fixtures under
+1UHSDR/mchf-eclipse are the ready source.
 
 ## Test matrix (for review)
 
