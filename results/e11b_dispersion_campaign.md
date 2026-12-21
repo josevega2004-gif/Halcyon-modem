@@ -188,6 +188,37 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    plumbing, not the channel model; check each fixture for measurable
    multipath/Doppler first and say so in the docs if none has it.
 
+   **Fixture audit (stage 4, executed):** none of the available real
+   recordings can validate the equaliser on a real channel, and the audit
+   says precisely why:
+
+   - `ddk2-4583.wav` (NA5B WebSDR, DC -> Pinneberg, 4583 kHz) is a real
+     over-the-air capture, but of an F1B RTTY emission, not a Halcyon
+     waveform.  Its one quantitative channel fact is the manifest's own:
+     the 447.5 Hz tone separation held to +/-0.2 Hz over 13.7 s, i.e. path
+     Doppler drift below ~0.4 Hz on that path -- under the fd=1.0 Hz
+     flat_dop control scale.  Delay spread is NOT measurable from a single
+     narrowband emission at the modem's 0.18 ms/tap resolution: the
+     emission's own autocorrelation width (~1/447 Hz ~ 2 ms) dominates,
+     and the STFT window short enough to see ms-scale beating has worse
+     frequency resolution than the tone separation.
+   - The DDK9 run captures and the FT8 WebSDR wavs are burst/multi-tone
+     content: broadband centroid movement there tracks keying and tone
+     changes, not Doppler (measured centroids move 120-1500 Hz across
+     takes -- content, not channel).  No Halcyon content in any of them.
+   - The twente-wide capture used for the E12 noise-floor runs was a
+     transient fetch (real noise + interference, zero Halcyon deliveries,
+     CRC-gated as designed); the file is no longer on disk.
+
+   **Verdict:** real-channel validation of the CIR equaliser stays OPEN and
+   needs a new capture -- a Halcyon transmission recorded on a separate
+   real receiver.  The sound-card/audio-harness path validates plumbing
+   only (already kept as an integration check in thresholds_awgn.md), and
+   the Watterson presets remain the only dispersion evidence.  The default
+   flip decision therefore rests on stages 1-3 plus this audit; if a
+   coordinated TX/RX capture is ever made, re-run this battery on it before
+   any default change.
+
 Cost check owed before the C++ commit: adaptive = two held-out fits + final
 fit per window; C++ noise-window timing must stay inside the 4.7 s budget
 (3.5 s median baseline).  If the margin gets tight, W2t (no selection
