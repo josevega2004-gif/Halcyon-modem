@@ -182,6 +182,31 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    seeds influenced the rule design; rng 3000+s / ch 7000+s is the real
    confirmation), with the r64 −19.0 floor and the controls as pass/fail:
    AWGN, flat_dop, mod_fast at +10 and +12, and the deep gate points.
+
+   **Results (200 frames/point, family-3 seeds, full decode):**
+
+   | point | base | CIR on | rule | verdict |
+   |---|---|---|---|---|
+   | good 16QAM-1/2 @ +8 | 18/200 | **155/200** | gain | PASS |
+   | good 16QAM-3/4 @ +12 | 0/200 | **157/200** | gain | PASS |
+   | moderate 16QAM-1/2 @ +10 | 146/200 | 144/200 | report | −2 (see below) |
+   | flat_dop @ +8 (control) | 75/200 | 79/200 | ≥ base−2 | PASS |
+   | mod_fast @ +10 (control) | 118/200 | 121/200 | ≥ base−2 | PASS |
+   | AWGN r64 @ −19.0 (RED LINE) | 183/200 | 183/200 | == | PASS |
+   | AWGN r32 @ −16.0 (deep) | 182/200 | 182/200 | == | PASS |
+   | AWGN r16 @ −13.0 (deep) | 190/200 | 190/200 | == | PASS |
+
+   **7/8 gates pass; all three AWGN points exactly neutral; the r64 −19.0
+   floor unmoved.**  The one miss is the report-only moderate@+10 point:
+   146→144 = −1pp, inside paired-binomial noise (≈±4 at that discordance
+   count) and direction-consistent with the first families' −1/−2 at the
+   same point — the held-out selection occasionally picks W8 where W2 would
+   have been fine, because the strict rule only sends EXACT ties to the
+   smaller window.  Options if that ever matters: (i) accept (the cost is
+   1pp at one moderate point against +68/+78pp at two good-path points),
+   (ii) a selection-margin rule (m9 at 10% was already rejected — it
+   sacrifices good-path gain), (iii) W2t-only (halves the good-path gain).
+   Left to the default-flip decision; moderate was not a stage-3 gate.
 4. **Real-capture validation, then the default decision.**  Caveat recorded
    per review: the VAC fixtures come from mono SSB bridges — if they are
    loopback recordings rather than real fading-path captures they validate
