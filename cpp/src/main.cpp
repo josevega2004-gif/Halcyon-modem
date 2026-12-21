@@ -305,6 +305,15 @@ int main(int argc, char** argv) {
       }
       std::printf("%d/%d rungs round-trip\n", modem.rung_count() - bad, modem.rung_count());
 
+      // Direct solver guard (cheap; the parity capture only catches this on
+      // fading, where the wrong coefficients wreck the LLRs).
+      if (!halcyon::Modem::cir_solve_selftest()) {
+        ++bad;
+        std::printf("solver: FAIL (fading-like system)\n");
+      } else {
+        std::printf("solver: PASS (fading-like system, |x-x0| < 1e-8)\n");
+      }
+
       // E11b item 1: the gated adaptive CIR equaliser (default OFF, --cir
       // turns it on) must round-trip every rung on a clean channel too.
       // This is the port's regression net: the three measured port bugs

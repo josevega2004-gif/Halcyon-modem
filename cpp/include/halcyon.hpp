@@ -87,6 +87,12 @@ class Modem {
   // payload rung is known.
   void set_decode(const DecodeConfig& cfg);
 
+  // Direct regression test for the CIR normal-equation solver: a
+  // deterministic fading-like system with a non-trivial solution.  Guards
+  // the pass-by-value bug that clean-channel rungs could not see (the
+  // solver returned the original rhs as the "solution").
+  static bool cir_solve_selftest();
+
   int rung_count() const;
 
   // Rung metadata, for a CLI listing.

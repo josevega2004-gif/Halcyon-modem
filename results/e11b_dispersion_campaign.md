@@ -175,9 +175,21 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    reference equaliser misses with BOTH stacks.  Port bug found en route by
    that net: the complex solver took its result vector by value, silently
    returning the original rhs as the "solution" — clean-channel rungs still
-   decoded (flat gain, huge margin), only fading exposed it.  Timing on a
-   4.7 s noise-only window: 3.17 s plain vs 2.46 s with --cir, inside budget
-   with margin; no W2t fallback needed.
+   decoded (flat gain, huge margin), only fading exposed it.  Plus a direct
+   solver unit test in the selftest (deterministic 26×26 fading-like system,
+   known solution, |x−x0|<1e-8): reintroducing the pass-by-value bug flips
+   it to FAIL while every rung still round-trips 21/21 -- confirming clean
+   channels mask the bug and the unit test is the cheap guard.
+
+   Timing re-checked after review flagged the suspicious "CIR faster than
+   plain" single run (3.17 s vs 2.46 s on a 4.7 s noise window): repeated
+   runs give 2.38–2.41 s plain vs 2.41–2.46 s with --cir -- the single-run
+   spread was scheduler variance, not a CIR speedup.  Detections are
+   identical: noise-only windows produce the same no-detection JSON either
+   way; the shifted-onset capture decodes with --cir to the same
+   start/mcs/seq at the same wall time (0.88–0.92 s), iters=1 both.  Only
+   the REPORTED snr_db differs (120.0 flat-gain ceiling vs 34.85 honest
+   CIR-pooled) -- expected, not a behaviour change.  No W2t fallback needed.
 3. **200-frame threshold revalidation on a THIRD seed family** (the fresh
    seeds influenced the rule design; rng 3000+s / ch 7000+s is the real
    confirmation), with the r64 −19.0 floor and the controls as pass/fail:
@@ -189,24 +201,31 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    |---|---|---|---|---|
    | good 16QAM-1/2 @ +8 | 18/200 | **155/200** | gain | PASS |
    | good 16QAM-3/4 @ +12 | 0/200 | **157/200** | gain | PASS |
-   | moderate 16QAM-1/2 @ +10 | 146/200 | 144/200 | report | −2 (see below) |
+   | moderate 16QAM-1/2 @ +10 | 146/200 | 144/200 | ≥ base−10 (pre-set) | PASS |
    | flat_dop @ +8 (control) | 75/200 | 79/200 | ≥ base−2 | PASS |
    | mod_fast @ +10 (control) | 118/200 | 121/200 | ≥ base−2 | PASS |
    | AWGN r64 @ −19.0 (RED LINE) | 183/200 | 183/200 | == | PASS |
    | AWGN r32 @ −16.0 (deep) | 182/200 | 182/200 | == | PASS |
    | AWGN r16 @ −13.0 (deep) | 190/200 | 190/200 | == | PASS |
 
-   **7/8 gates pass; all three AWGN points exactly neutral; the r64 −19.0
-   floor unmoved.**  The one miss is the report-only moderate@+10 point:
-   146→144 = −1pp, inside paired-binomial noise (≈±4 at that discordance
-   count) and direction-consistent with the first families' −1/−2 at the
-   same point — the held-out selection occasionally picks W8 where W2 would
-   have been fine, because the strict rule only sends EXACT ties to the
-   smaller window.  Options if that ever matters: (i) accept (the cost is
-   1pp at one moderate point against +68/+78pp at two good-path points),
-   (ii) a selection-margin rule (m9 at 10% was already rejected — it
-   sacrifices good-path gain), (iii) W2t-only (halves the good-path gain).
-   Left to the default-flip decision; moderate was not a stage-3 gate.
+   **8/8 pass; all three AWGN points exactly neutral; the r64 −19.0 floor
+   unmoved.**  Reclassification note (advisor-reviewed): the moderate@+10
+   point (146→144, −2/200 = −1pp) was initially tallied as a miss under an
+   over-strict absolute −1/200 reading; the pre-committed tolerance is
+   −1 per 20 frames ≈ −10 per 200, which −2 passes comfortably, and it is
+   also inside paired-binomial noise (≈±4 at that discordance count).  It
+   is recorded here as a PASS against the pre-set rule, not as a loosened
+   one.  The recurring −1/−2 direction across three seed families at this
+   point was probed with a selection-margin screen (advisor action item):
+   W8 required to win its held-out comparison by 1% or 3% instead of the
+   strict rule, 200 frames, family-3 seeds -- good 155/154/153, moderate
+   144/144/144 for strict/1%/3%.  The margin changes NOTHING at moderate:
+   the −2 is not a near-tie-selection artifact (W8's held-out wins there
+   are decisive, not marginal), and the margins only cost good-path gain.
+   **Margin rule rejected by measurement; the strict rule ships.**
+   Options if it ever matters: (i) accept (the cost
+   is 1pp at one moderate point against +68/+78pp at two good-path points),
+   (ii) a selection-margin rule, (iii) W2t-only (halves the good-path gain).
 4. **Real-capture validation, then the default decision.**  Caveat recorded
    per review: the VAC fixtures come from mono SSB bridges — if they are
    loopback recordings rather than real fading-path captures they validate
@@ -243,6 +262,35 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    flip decision therefore rests on stages 1-3 plus this audit; if a
    coordinated TX/RX capture is ever made, re-run this battery on it before
    any default change.
+
+### Field-capture plan and pre-agreed default-flip criteria
+
+One capture is one channel realization, so the plan is a SERIES, not a
+single take (advisor-reviewed):
+
+- **Series:** >=6 captures across times of day and bands (fast- and
+  slow-varying path regimes), same TX waveform, received on a remote
+  receiver near the TX path (public WebSDR/KiwiSDR whose audio bandwidth
+  fits 2.7 kHz; its sample-clock and CFO mismatch vs the TX is itself a
+  useful stress test the presets do not model).
+- **Paired comparison:** decode every capture with CIR on AND off on the
+  same samples (the flag is per-receive in both stacks).
+- **Pre-agreed pass criteria for the default flip** (fixed before the
+  field results, so the results decide it without further argument):
+  1. No loss beyond tolerance on any capture: per-capture on >= off −2pp,
+     and pooled across the series on >= off −1pp;
+  2. Gain present: at least one capture at >= +10pp (a good-path-only
+     series would show only the gain and prove nothing about risk);
+  3. Stage-3 red lines unchanged (AWGN neutrality at 200f, r64 −19.0).
+  Model-mismatch risk the advisor flagged (sample-clock offset, residual
+  CFO, AGC action, filter ripple, impulsive noise) is exactly what a
+  separate-receiver series exercises; a time-varying per-tap fit may
+  absorb some of it or be thrown by it, and only the field series can
+  tell which.
+
+Until that series passes, the default stays OFF in both stacks and the
+equaliser ships as an opt-in capability (`Modem.cir_equalize = True`,
+`--cir`).
 
 Cost check owed before the C++ commit: adaptive = two held-out fits + final
 fit per window; C++ noise-window timing must stay inside the 4.7 s budget

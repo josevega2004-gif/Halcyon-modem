@@ -1908,6 +1908,36 @@ Modem::RungInfo Modem::rung(int idx) const {
 
 double Modem::sample_rate() const { return kFs; }
 
+bool Modem::cir_solve_selftest() {
+  // Deterministic diagonally-dominant complex system with a non-trivial
+  // known solution: b = A*x0, solve, compare.  With the pass-by-value bug
+  // this guards against, the "solution" is the original rhs and the error
+  // is O(|A|*|x0|) -- caught here instead of by a fading parity capture.
+  auto rnd = [] {
+    static uint64_t s = 0xC1B27C11ULL;
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(s >> 11) / 9007199254740992.0;
+  };
+  const int n = 26;  // the CIR normal-equation size (2*K, K=13)
+  std::vector<cpx> A(static_cast<size_t>(n) * n), x0(n), b(n);
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j)
+      A[static_cast<size_t>(i) * n + j] = cpx(rnd() - 0.5, rnd() - 0.5) * 0.2;
+    A[static_cast<size_t>(i) * n + i] = cpx(3.0 + rnd(), rnd() - 0.5);
+    x0[i] = cpx(rnd() * 20.0 - 10.0, rnd() * 20.0 - 10.0);
+  }
+  for (int i = 0; i < n; ++i) {
+    cpx acc(0.0, 0.0);
+    for (int j = 0; j < n; ++j)
+      acc += A[static_cast<size_t>(i) * n + j] * x0[j];
+    b[i] = acc;
+  }
+  if (!Impl::cir_solve(A, b)) return false;
+  double err = 0.0;
+  for (int i = 0; i < n; ++i) err = std::max(err, std::abs(b[i] - x0[i]));
+  return err < 1e-8;
+}
+
 void Modem::set_decode(const DecodeConfig& cfg) {
   decode_cfg_ = cfg;
   decode_cfg_.max_iter = std::max(1, decode_cfg_.max_iter);
