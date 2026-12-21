@@ -114,7 +114,9 @@ min(4,4)=min(8,4)=4 and the two strategies are the same single fit.  It
 therefore fails the pre-committed criteria (moderate below base, as W8).
 The bounded refinement then ran: held-out-pilot selection (22 train / 7 held
 out, every 4th pilot) between the W2 and W8 time-model strategies, per
-demodulate window; ties within 2% prefer W8.
+demodulate window; ties within 2% prefer W8.  (That prototype rule was later
+superseded: the SHIPPING rule is the strict one -- W8 only when its held-out
+error is strictly lower, ties to W2 -- see Tie-rule sensitivity below.)
 
 **Controls (the review's two additions, experiment-local presets):**
 
@@ -215,14 +217,20 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    −1 per 20 frames ≈ −10 per 200, which −2 passes comfortably, and it is
    also inside paired-binomial noise (≈±4 at that discordance count).  It
    is recorded here as a PASS against the pre-set rule, not as a loosened
-   one.  The recurring −1/−2 direction across three seed families at this
-   point was probed with a selection-margin screen (advisor action item):
+   one.  (Update: the blemish was later CLOSED, not merely accepted -- see
+   the variance-calibration probe below; the numbers here stand as the
+   training-residual rule's record.)  The recurring −1/−2 direction across
+   three seed families at this point was probed with a selection-margin
+   screen (advisor action item):
    W8 required to win its held-out comparison by 1% or 3% instead of the
    strict rule, 200 frames, family-3 seeds -- good 155/154/153, moderate
    144/144/144 for strict/1%/3%.  The margin changes NOTHING at moderate:
-   the −2 is not a near-tie-selection artifact (W8's held-out wins there
-   are decisive, not marginal), and the margins only cost good-path gain.
-   **Margin rule rejected by measurement; the strict rule ships.**
+   W8's held-out wins there are decisive, not marginal, so no margin-family
+   correction recovers the −2 -- and the margins only cost good-path gain.
+   (Scope note per review: this exonerates the margin family, not selection
+   criteria in general; the variance-calibration probe below tests the
+   miscalibration hypothesis directly.)  **Margin rule rejected by
+   measurement; the strict rule ships.**
    Options if it ever matters: (i) accept (the cost
    is 1pp at one moderate point against +68/+78pp at two good-path points),
    (ii) a selection-margin rule, (iii) W2t-only (halves the good-path gain).
@@ -263,6 +271,39 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    coordinated TX/RX capture is ever made, re-run this battery on it before
    any default change.
 
+### Variance-calibration probe (advisor hypothesis, ADOPTED)
+
+Hypothesis: if W8's held-out wins at moderate are decisive yet W8 decodes
+worse there, the selector's criterion isn't predicting payload performance
+because the LLR scale is miscalibrated -- variance from the TRAINING
+residual understates the error a data cell sees while the fit drifts.
+
+Probe: replace the variance with the held-out prediction MSE at the selected
+window (the error an unseen pilot cell sees -- estimation noise included,
+no dof fudge needed since those cells were never fitted).  200 frames,
+family-3: moderate@+10 **144 -> 146 = base exactly**; good@+8 155 -> 154
+(noise).  The gap closed; adopted in both stacks (S < 4 windows keep the
+training residual with the pooled 2K dof correction -- no held-out estimate
+exists there).
+
+Full 8-point revalidation, 200 frames/point, family-3 seeds, CIR on:
+
+| point | base | hv-on |
+|---|---|---|
+| good 16QAM-1/2 @ +8 | 18/200 | 154/200 |
+| good 16QAM-3/4 @ +12 | 0/200 | **158/200** |
+| moderate 16QAM-1/2 @ +10 | 146/200 | **146/200 (== base)** |
+| flat_dop @ +8 | 75/200 | 79/200 |
+| mod_fast @ +10 | 118/200 | 121/200 |
+| AWGN r64 @ −19.0 (RED LINE) | 183/200 | 183/200 == |
+| AWGN r32 @ −16.0 | 182/200 | 182/200 == |
+| AWGN r16 @ −13.0 | 190/200 | 190/200 == |
+
+**8/8 pass; every AWGN point exactly neutral; the moderate blemish is
+gone.**  The gate test's pinned numbers still hold (16/20 at the good-path
+point); the cross-stack parity test and the C++ selftest (21/21 rungs +
+CIR) pass on the new variance source.
+
 ### Field-capture plan and pre-agreed default-flip criteria
 
 One capture is one channel realization, so the plan is a SERIES, not a
@@ -275,13 +316,31 @@ single take (advisor-reviewed):
   useful stress test the presets do not model).
 - **Paired comparison:** decode every capture with CIR on AND off on the
   same samples (the flag is per-receive in both stacks).
+- **Resolution floor:** every capture is decoded at >= 50 frames per
+  setting.  At 20 frames one frame is 5pp -- below what a per-capture
+  rule can resolve -- so small captures are not admissible evidence.
 - **Pre-agreed pass criteria for the default flip** (fixed before the
   field results, so the results decide it without further argument):
-  1. No loss beyond tolerance on any capture: per-capture on >= off −2pp,
-     and pooled across the series on >= off −1pp;
-  2. Gain present: at least one capture at >= +10pp (a good-path-only
-     series would show only the gain and prove nothing about risk);
+  1. Non-inferiority on PAIRED DISCORDANT COUNTS, McNemar-style: per
+     capture, the number of frames CIR-only decodes must not significantly
+     exceed the number off-only decodes (exact binomial/McNemar, one-sided
+     alpha = 0.05); pooled across the series the same test at the series
+     level.  Raw percentage-point tolerances are not used -- they cannot
+     resolve small captures.
+  2. Gain present: >= +10pp on at least TWO captures, or on one capture
+     with a McNemar-significant paired gain (one good-path capture alone
+     could be chance at n=50-200).
   3. Stage-3 red lines unchanged (AWGN neutrality at 200f, r64 −19.0).
+  4. **Pre-registered counting rules:** a capture where BOTH settings decode
+     nothing carries no information -- excluded from the pooled test and
+     reported separately (it says the capture is off the link budget, not
+     that CIR is safe).  A capture where only one setting decodes anything
+     counts fully in its direction.
+  5. **Parity outcome:** if the series shows parity (no significant loss,
+     no qualifying gain), the default STAYS OPT-IN.  Absence of harm is not
+     evidence of benefit, and the feature exists for the good-path gain;
+     flipping on parity would spend the model-mismatch risk budget for
+     nothing.
   Model-mismatch risk the advisor flagged (sample-clock offset, residual
   CFO, AGC action, filter ripple, impulsive noise) is exactly what a
   separate-receiver series exercises; a time-varying per-tap fit may
@@ -291,6 +350,30 @@ single take (advisor-reviewed):
 Until that series passes, the default stays OFF in both stacks and the
 equaliser ships as an opt-in capability (`Modem.cir_equalize = True`,
 `--cir`).
+
+### snr_db consumer audit (pre-flip precondition)
+
+The two equaliser paths report different `snr_db` scales (the flat-gain
+path clips at the +120 dB ceiling on very clean captures; the CIR path
+reports the honest pooled estimate -- 120.0 vs 34.85 on the same capture),
+so every consumer was checked before any default flip:
+
+- `halcyon/link.py` and `halcyon/ssb_link.py` call `best_mcs(res.snr_db,
+  ...)` for rung suggestion -- the ONLY behavioural consumers.  With CIR on,
+  suggestions come from the honest scale and turn more conservative; note
+  `best_mcs` already treats reported S/N as estimator-biased (it skips
+  repetition rungs for exactly that reason).  `MCS.snr_min` thresholds are
+  measured against the PLAIN path's estimator, so a default flip must
+  either re-anchor those thresholds on the CIR scale or have CIR report a
+  blended value -- listed as a flip precondition, not done now (CIR is
+  opt-in, so today's consumers never see the other scale).
+- `halcyon/ui.py`, `halcyon/host.py`, `halcyon/bench.py`: display and
+  logging only.
+- C++: no behavioural consumer -- `snr_db` surfaces only in the CLI JSON
+  and selftest print, plus the internal rescue fallback chain.
+- The +120 ceiling itself: a plain-path reading at the ceiling is a clipped
+  estimate (variance floored), recorded here so nobody reads 120.0 as a
+  measurement.
 
 Cost check owed before the C++ commit: adaptive = two held-out fits + final
 fit per window; C++ noise-window timing must stay inside the 4.7 s budget

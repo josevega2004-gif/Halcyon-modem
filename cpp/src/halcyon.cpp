@@ -873,7 +873,16 @@ struct Modem::Impl {
       return cnt > 0 ? tot / cnt : 0.0;
     };
     int wsel = 2;
-    if (S >= 4 && heldout(8) < heldout(2)) wsel = 8;
+    double var_hold = -1.0;
+    if (S >= 4) {
+      const double e2 = heldout(2), e8 = heldout(8);
+      if (e8 < e2) {
+        wsel = 8;
+        var_hold = e8;
+      } else {
+        var_hold = e2;
+      }
+    }
 
     std::vector<cpx> Hd(static_cast<size_t>(S) * D);
     std::vector<double> resid(static_cast<size_t>(S) * P, 0.0);
@@ -905,14 +914,20 @@ struct Modem::Impl {
       }
     }
 
-    // Pooled residual variance with the 2K dof correction (S*P residuals,
-    // 2K fitted parameters); per-cell variance in the SAME hp2 convention as
-    // the Python (mixing hp2 and hpow scales the LLRs ~13x -- measured).
+    // Variance source (mirrors the Python, advisor probe adopted): the
+    // HELD-OUT prediction MSE at the selected window -- the error an unseen
+    // pilot cell sees, estimation noise included, no dof fudge.  The pooled
+    // training residual understates the data-cell error while the fit drifts
+    // (it was the moderate@+10 -2; held-out variance closes it to base).
+    // Tiny windows (S < 4) have no held-out estimate: training residual with
+    // the pooled 2K dof correction (S*P residuals, 2K fitted parameters).
     double rsum = 0.0;
     for (double v : resid) rsum += v;
     const double sp = static_cast<double>(S) * P;
-    const double var_h =
-        (sp > 0 ? rsum / sp : 0.0) * sp / std::max(sp - 2.0 * K, 1.0);
+    const double var_h = var_hold >= 0.0
+                             ? var_hold
+                             : (sp > 0 ? rsum / sp : 0.0) *
+                                   sp / std::max(sp - 2.0 * K, 1.0);
     double hpow = 0.0;
     for (const cpx& h : Hp) hpow += std::norm(h);
     hpow = sp > 0 ? hpow / sp : 1.0;

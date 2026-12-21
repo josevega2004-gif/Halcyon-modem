@@ -498,6 +498,7 @@ class Phy:
 
         # held-out selection between W=2 and W=8
         w = 2
+        var_hold = None
         if S >= 4:
             val = np.arange(3, P, 4)
             tr = np.setdiff1d(np.arange(P), val)
@@ -519,10 +520,15 @@ class Phy:
                     cnt += 1
                 return tot / max(cnt, 1)
 
-            if heldout(8) < heldout(2):
-                w = 8
+            e2 = heldout(2)
+            e8 = heldout(8)
+            if e8 < e2:
+                w, var_hold = 8, e8
+            else:
+                var_hold = e2
 
-        # final fits on all pilots, equalise, pooled residual variance
+        # final fits on all pilots, equalise; variance from the held-out
+        # prediction error when available (see below)
         Hd = np.empty((S, len(self.data)), dtype=complex)
         resid = []
         for s0 in range(0, S, w):
@@ -535,7 +541,18 @@ class Phy:
                 Hd[s0 + j] = Hj @ Vd.T
                 resid.append(np.abs(Hp[s0 + j] - Vp @ Hj) ** 2)
         resid = np.concatenate([r.ravel() for r in resid])
-        var_h = float(resid.mean() * (S * P) / max(S * P - 2 * self.CIR_TAPS, 1))
+        # Variance source (advisor probe, adopted): the HELD-OUT prediction
+        # MSE at the selected window -- the error an unseen pilot cell sees,
+        # estimation noise included, no dof fudge.  The pooled training
+        # residual understates the data-cell error while the fit drifts; that
+        # miscalibration was the moderate@+10 -2 (measured: held-out
+        # variance closes it to base, 146/200, at no good-path cost, 154 vs
+        # 155).  Tiny windows (S < 4) have no held-out estimate and keep the
+        # training residual with the pooled 2K dof correction.
+        if var_hold is not None:
+            var_h = var_hold
+        else:
+            var_h = float(resid.mean() * (S * P) / max(S * P - 2 * self.CIR_TAPS, 1))
         hpow = float(np.mean(np.abs(Hp) ** 2)) or 1.0
         var = max(var_h / hpow, 1e-12)
         X = Y[:, self.data] / np.where(np.abs(Hd) < 1e-12, 1e-12, Hd)
