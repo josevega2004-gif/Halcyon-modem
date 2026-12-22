@@ -299,10 +299,54 @@ Full 8-point revalidation, 200 frames/point, family-3 seeds, CIR on:
 | AWGN r32 @ −16.0 | 182/200 | 182/200 == |
 | AWGN r16 @ −13.0 | 190/200 | 190/200 == |
 
-**8/8 pass; every AWGN point exactly neutral; the moderate blemish is
-gone.**  The gate test's pinned numbers still hold (16/20 at the good-path
-point); the cross-stack parity test and the C++ selftest (21/21 rungs +
-CIR) pass on the new variance source.
+**8/8 pass on family 3; every AWGN point exactly neutral; the moderate
+blemish closed ON FAMILY 3.**  The gate test's pinned numbers still hold
+(16/20 at the good-path point); the cross-stack parity test and the C++
+selftest (21/21 rungs + CIR) pass on the new variance source.
+
+### Fourth seed family (the run the memo waited for): 7/8, and the dip is not the variance change
+
+Family 3 had both tuned AND revalidated the variance probe, so the claim
+needed a family it never saw: rng 4000+s / ch 9000+s, base and CIR-on both
+measured (200 frames/point):
+
+| point | base | hv-on | rule | verdict |
+|---|---|---|---|---|
+| good 16QAM-1/2 @ +8 | 16/200 | 156/200 | gain | PASS |
+| good 16QAM-3/4 @ +12 | 0/200 | 151/200 | gain | PASS |
+| moderate 16QAM-1/2 @ +10 | 148/200 | 140/200 | ≥ base−10 | PASS (−8) |
+| flat_dop @ +8 | 80/200 | 79/200 | ≥ base−2 | PASS (−1) |
+| mod_fast @ +10 | 124/200 | 118/200 | ≥ base−2 | **FAIL (−6)** |
+| AWGN r64 @ −19.0 (RED LINE) | 176/200 | 176/200 | == | PASS |
+| AWGN r32 @ −16.0 | 189/200 | 189/200 | == | PASS |
+| AWGN r16 @ −13.0 | 188/200 | 188/200 | == | PASS |
+
+**Attribution run (the question that matters):** the two dips were
+re-measured with the PRE-adoption variance rule (pooled training residual
++ 2K dof, selection unchanged) on the same family-4 seeds:
+
+| point | base | trainvar-on | hv-on |
+|---|---|---|---|
+| mod_fast @ +10 | 124/200 | 117/200 | 118/200 |
+| moderate @ +10 | 148/200 | 140/200 | 140/200 |
+
+The dip is in BOTH variance rules -- it is seed-realization-specific to
+family 4, not caused by the holdout-variance adoption (hv is if anything
++1 on mod_fast).  Reading across the four families: the good-path gains
+are stable everywhere (+136..+157pp), the AWGN neutrality is exact in all
+four, but the moderate/fast-Doppler points carry a realization-dependent
+wobble of a few pp (moderate: +2/−2/0/−8; mod_fast: +3/−6), and my stage-3
+control rule (≥ base−2) is tighter than that wobble -- it was set before
+anyone had seen family-4-scale noise.  What family 4 does NOT support is
+the strong form of the family-3 claim: "the moderate blemish is gone"
+holds on family 3 only; on family 4 there is a −8 under both rules.  What
+it DOES support: the red line, the neutrality, the gains, and that the
+holdout-variance change is not the source of any observed dip.
+
+The verdict on the pre-committed rules is 7/8 with the mod_fast control
+FAIL stated as-is -- the rule was pre-committed, the attribution run says
+the cause is not the adoption, and the advisor decides what the control
+wobble means for the flip criteria.  Default remains OFF.
 
 ### Field-capture plan and pre-agreed default-flip criteria
 
