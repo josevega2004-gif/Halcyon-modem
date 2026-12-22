@@ -411,6 +411,51 @@ is never tested.  The proxy can't see the failure mode.  Cheap fix under
 test: hold out WHOLE SYMBOLS (leave-one-symbol-out within the window) so
 the criterion scores temporal prediction.
 
+**Symbol-holdout experiment (advisor round 4, NEGATIVE — kept as such):**
+strict within-window LOO degenerates at W=2 (a one-symbol fit cannot
+identify the slope: the beta column vanishes, the fit is flat, and the
+W2-vs-W8 comparison is biased), so the implementation holds out every
+4th SYMBOL frame-level (same 3/4 pattern at symbol granularity; training
+symbols tile contiguously into w-windows, windows span the gaps) and
+scores temporal prediction.  Two implementation notes kept for the
+record: the mcs7 payload demod window is only ~6–8 symbols (an early
+S≥8 gate silently skipped it and measured forced-W2 by accident), and
+the gate is S≥4 (the first frame size with a held-out symbol).
+
+Result (200f/point, families 4 and 3; production baseline in parens):
+
+| family | point | sym (2-cand) | sym3 (+chord ref) | production |
+|---|---|---|---|---|
+| f4 | moderate@+10 | 123 (140) | 123 | 140 |
+| f4 | mod_fast@+10 | 94 (118) | 94 | 118 |
+| f4 | good@+8 | 112 (~155) | 112 | ~155 |
+| f3 | moderate@+10 | 137 (146) | 137 | 146 |
+| f3 | mod_fast@+10 | 100 (121) | 100 | 121 |
+| f3 | good@+8 | 111 (~155) | 111 | ~155 |
+
+Symprobe on family 4 (30 frames/point): the symbol-holdout criterion
+picks W2 in **90 of 90** payload demod calls (W8: 0; the reference won
+once at moderate).  Short-span fits systematically beat full-span fits on
+temporal-prediction MSE — short interpolation has small model error —
+even on good channels where the full-span model is decisively better for
+payload.  So sym ≡ forced-W2 exactly (123/94/112 are the three-arm
+W2t-forced numbers), and sym3 ≡ sym because the chord reference NEVER
+wins an MSE comparison: the parametric fit averages noise across symbols
+while chord interpolation is per-cell noisy, so ref_error loses even
+where the time model loses payload.  The five-family revalidation was
+not run: a rule that is strictly worse at all six measured points does
+not get revalidated.
+
+**Lesson for any future criterion work:** no MSE proxy on pilot cells can
+rank CIR-vs-reference, because the reference's per-cell noise is
+structurally above the parametric fit's model error, whatever the axis.
+The criterion that would work must be tied to payload quality
+(e.g. decision-directed LLR reliability), which is heavier machinery;
+the alternative is accepting the current rule with its measured small
+loss (−1.9pp/−1.75pp pooled at the fading points) — the feature stays
+opt-in and the field series will price the trade.  Prototype and probe:
+/tmp/pre/e11b0_symhold.py, /tmp/pre/e11b0_symprobe.py.
+
 Both runs' inputs are in /tmp/pre/e11b0_pooled_pairs.{py,log,json} and
 /tmp/pre/e11b0_three_arm.{py,log}; the pooled counts above are the
 artefact-of-record for the memo.
