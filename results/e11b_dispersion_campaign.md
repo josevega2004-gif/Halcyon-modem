@@ -322,11 +322,13 @@ single take (advisor-reviewed):
 - **Pre-agreed pass criteria for the default flip** (fixed before the
   field results, so the results decide it without further argument):
   1. Non-inferiority on PAIRED DISCORDANT COUNTS, McNemar-style: per
-     capture, the number of frames CIR-only decodes must not significantly
-     exceed the number off-only decodes (exact binomial/McNemar, one-sided
-     alpha = 0.05); pooled across the series the same test at the series
-     level.  Raw percentage-point tolerances are not used -- they cannot
-     resolve small captures.
+     capture, the number of frames OFF-only decodes (CIR losses) must not
+     significantly exceed the number CIR-only decodes (exact binomial /
+     McNemar, one-sided alpha = 0.05); pooled across the series the same
+     test at the series level.  Raw percentage-point tolerances are not
+     used -- they cannot resolve small captures.  The counts and decision
+     procedure are implemented and pinned in tools/mcnemar.py, so the
+     criteria are decided by tested code, not by hand.
   2. Gain present: >= +10pp on at least TWO captures, or on one capture
      with a McNemar-significant paired gain (one good-path capture alone
      could be chance at n=50-200).
