@@ -460,6 +460,69 @@ Both runs' inputs are in /tmp/pre/e11b0_pooled_pairs.{py,log,json} and
 /tmp/pre/e11b0_three_arm.{py,log}; the pooled counts above are the
 artefact-of-record for the memo.
 
+### Frame-level CRC arbitration (advisor round 5) — GATE PASSED, all criteria
+
+The advisor replaced the criterion-search direction with arbitration:
+stop predicting which equaliser decodes better — try both and let the
+decoder decide.  Implementation (Python, `2b04eab`): `Modem.cir_rescue`
+(default OFF).  The reference payload decode runs first (per-cell, then
+the existing scalar-G fallback); blocks still failing get one adaptive-CIR
+attempt on the same window, accepted **per block** (per-block CRC-16 is
+the gate; the ARQ prior is swapped to the accepted path's LLRs).
+By construction: a passing reference decode is never lost (the moderate
+−1.9pp pooled loss of always-on CIR is excluded, not mitigated), the
+success set is the union of both paths, and healthy frames pay nothing.
+Ordering is reference-first (CIR never runs on frames the reference
+passes).  Unit test pins all three guarantees plus default-OFF
+(`test_cir_rescue_arbitration`).
+
+**Pre-committed expectations (advisor, stated before the run) and verdict:**
+
+| criterion | expected | measured | verdict |
+|---|---|---|---|
+| moderate@+10 & mod_fast@+10, 4 families, paired CI lower | ≥ −0.5 pp | **+0.06…+1.63 pp, c=0 at every point** (arb never loses a frame) | PASS |
+| good-path gains vs CIR-alone | within ~95% | f4: arb 156 = CIR-alone 156 (100%); f1–f3 arb 162/162/154 | PASS |
+| AWGN exactly neutral | exact | r20@−19 176=176, r19@−16 189=189, r18@−13 188=188 — per-frame identical, 0 bogus | PASS |
+| r64@−19.0 red line | unchanged | identical (above) | PASS |
+
+Full battery (200f/point, four families):
+
+| family | moderate@+10 base→arb | mod_fast@+10 base→arb | good@+8 base→arb |
+|---|---|---|---|
+| f1 | 148→153 (b=5 c=0) | 125→131 (b=6 c=0) | 21→162 (b=141) |
+| f2 | 148→152 (b=4 c=0) | 129→134 (b=5 c=0) | 16→162 (b=146) |
+| f3 | 146→154 (b=8 c=0) | 118→127 (b=9 c=0) | 18→154 (b=136) |
+| f4 | 148→153 (b=5 c=0) | 124→129 (b=5 c=0) | 16→156 (b=140) |
+
+Arbitration is not merely parity-plus-no-loss at the fading points — the
+union adds +2.0…+4.5pp there (frames the reference fails and CIR decodes),
+so it dominates always-on CIR at every measured point.
+
+**Costs quantified (advisor's list):**
+- *Compute*: 0.39–0.72 s/frame at mcs7 (good path pays the 2× decode,
+  ~0.7 s vs ~0.35; fading points ~0.4–0.5).  Noise windows: r20@−19.0
+  median 1.43 s (arb) vs 1.68 s (base) — arb is FASTER at the median
+  because CIR LLRs converge the LDPC earlier on frames it rescues —
+  max 2.21 s, inside the 4.7 s budget.  Moderate: median identical
+  (0.21 s), max 0.89 s on failing frames.
+- *False accepts*: one extra CRC-16 gate per already-failing block per
+  window (~2^-16).  Measured: 0 bogus accepts in 150 deep-noise frames
+  (r20@−22, both arms) plus 0 across the three AWGN neutrality points
+  (200f each, both arms).  CRC-16 suffices; no LDPC-syndrome condition
+  was needed at the measured rate.
+- *Multi-block*: per-block arbitration (retains the most gain; per-block
+  CRCs already exist).
+
+**Effect on the flip decision**: under arbitration the pooled net-benefit
+gate is much easier to satisfy because the loss is excluded by design
+apart from false accepts (measured zero at the ~2^-16 rate).  The
+remaining field-series questions become compute and false-accept behaviour
+on real channels, not channel-model risk.  Default remains OFF pending the
+field series and the C++ port decision (Python-only so far; the port
+mirrors `Modem.cir_rescue` if arbitration is adopted).  Battery logs:
+/tmp/pre/e11b0_arbitration.{py,log}, /tmp/pre/e11b0_arb_deep.py,
+/tmp/pre/e11b0_arb_timing.log.
+
 ### Field-capture plan and pre-agreed default-flip criteria
 
 One capture is one channel realization, so the plan is a SERIES, not a
