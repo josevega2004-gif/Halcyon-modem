@@ -146,10 +146,17 @@ Pre-committed criteria verdict: moderate not below base within the W2t
 worst-case tolerance (−1 at one point) ✓; good-path gains ≥75% of W8t
 (100% and 95%) ✓; AWGN identical (40/40, 40/40, 15/15 at r64@−19) ✓; deep
 gate point unchanged (1=1) ✓; mod_fast control −2 (graceful) ✓.
-**Adaptive W2/W8 is the adoption candidate**; W2-timed alone is the simpler
-fallback if the selection machinery is judged not worth porting (fair share
-of the W8t good-path gain: ~50–82% by point — 57%/74% on fresh seeds,
-82%/50% on first seeds; the earlier "~85%" summary was wrong).
+**Adaptive W2/W8 is the adoption candidate**; W2-timed alone was then
+called the simpler fallback (fair share of the W8t good-path gain: ~50–82%
+by point — 57%/74% on fresh seeds, 82%/50% on first seeds; the earlier
+"~85%" summary was wrong).
+
+> **Correction (family-4 three-arm, superseding):** W2-timed-only is **NOT
+> a safe fallback**.  Forced W2 loses −25/200 at moderate@+10 and −30/200
+> at mod_fast@+10 against the plain reference (148→123, 124→94).  The
+> "W2t is graceful" verdict above rested on n=20 runs, where a −2.5-frame
+> effect is invisible — it could not have seen a −12.5pp loss.  Do not
+> cite W2t as a low-risk option anywhere.
 
 ### Tie-rule sensitivity (review: "ties → W8 defaults to the riskier fit")
 
@@ -381,8 +388,8 @@ Three-arm family-4 decomposition (base / W2t-forced / adaptive, 200 frames):
 
 The cause is the TIME MODEL, not the selector: forcing the time model at
 W2 loses 25–30 frames against the plain per-cell reference, and the
-per-window W8 selection already claws back most of it (recovering 17 of
-24 and 24 of 30) but not all.  The selector is doing its job on its own
+per-window W8 selection already claws back most of it — selection
+recovers 17 of 25 frames and 24 of 30 — but not all.  The selector is doing its job on its own
 criterion (held-out pilot prediction error) and the time model genuinely
 predicts held-out pilots better -- yet payload decodes worse at these
 points, which says the held-out-pilot criterion is an imperfect proxy for
@@ -393,6 +400,16 @@ on the same held-out error, so CIR is used only where it beats the
 reference.  Whether that fixes the wobble depends on whether the
 held-out criterion ranks the reference correctly at these points, which
 the current data cannot tell; it would need its own revalidation cycle.
+
+**Geometry check (advisor hypothesis, confirmed by inspection):** the
+production holdout removes pilot SUBCARRIERS (`arange(3, P, 4)` on the
+pilot index) while keeping all symbols -- and every symbol carries the
+same pilot bins (`active[::4]`, no time shift).  The criterion therefore
+scores frequency-domain interpolation at OBSERVED times; the temporal
+axis -- where a per-tap linear time model is fragile on fast fading --
+is never tested.  The proxy can't see the failure mode.  Cheap fix under
+test: hold out WHOLE SYMBOLS (leave-one-symbol-out within the window) so
+the criterion scores temporal prediction.
 
 Both runs' inputs are in /tmp/pre/e11b0_pooled_pairs.{py,log,json} and
 /tmp/pre/e11b0_three_arm.{py,log}; the pooled counts above are the
