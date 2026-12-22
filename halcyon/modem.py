@@ -99,6 +99,20 @@ class Modem:
         # port and the 200-frame revalidation land, then the default is a
         # deployment decision.
         self.cir_equalize = False
+        # Last-resort CIR arbitration (advisor round 5 design): when the
+        # reference payload decode leaves blocks failing, run the adaptive CIR
+        # equaliser on the same window and accept it per block -- only where
+        # the block's CRC-16 passes and the earlier attempts failed.  The
+        # reference runs first and its passing blocks are never touched, so a
+        # successful reference decode can never be lost to CIR (the moderate
+        # -1.9pp pooled loss of always-on CIR is excluded by construction);
+        # the success set is the union of the paths.  Extra false-accept
+        # exposure is one CRC-16 gate per already-failing block per window
+        # (~2^-16).  OFF by default pending the four-family battery
+        # (pre-committed: paired CI lower >= -0.5pp at moderate/mod_fast,
+        # good-path gains within ~95% of current, AWGN exactly neutral,
+        # r64@-19 red line unchanged) plus timing on noise windows.
+        self.cir_rescue = False
         n_h = self.phy.header_syms * self.phy.n_data * 2
         self.header_n = n_h
         self.header_k = n_h // 4
@@ -673,6 +687,20 @@ class Modem:
                     if ok2.sum() > ok.sum():
                         info, ok, parts = info2, ok2, parts2
                         res.snr_db = snr2 if np.isfinite(snr2) else res.snr_db
+                if self.cir_rescue and ok.sum() < blocks:
+                    # Arbitration attempt (see __init__): CIR last, per block.
+                    X3, var3, snr3 = self.phy.cir_equalize(
+                        rx[p_off : p_off + n_syms * sym_len], n_syms
+                    )
+                    info3, ok3, parts3 = _decode(
+                        self.phy.symbols_to_llr(X3, _mode.bps, var3)
+                    )
+                    for b_ in range(blocks):
+                        if ok3[b_] and not ok[b_]:
+                            ok[b_] = True
+                            parts[b_] = parts3[b_]
+                            # the ARQ prior must come from the accepted path
+                            info[b_] = info3[b_]
         else:
             info, ok, parts = _decode(llr)
         res.block_llrs = [info[b_].copy() for b_ in range(info.shape[0])]

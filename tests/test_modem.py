@@ -412,3 +412,75 @@ def test_cir_equalize_gate_good_path():
     MODEM.cir_equalize = False
     assert rb.ok and rc.ok
     assert rb.payload == rc.payload == data
+
+
+def test_cir_rescue_arbitration():
+    """Frame-level CRC arbitration (results/e11b_dispersion_campaign.md):
+    ``Modem.cir_rescue`` runs the adaptive CIR equaliser only for blocks
+    still failing after the reference decode (per-cell, then scalar-G) and
+    accepts a CIR block only where its CRC-16 passes.  By construction a
+    passing reference decode is never lost -- the success set is the union
+    of the paths -- and frames the reference decodes never touch CIR at
+    all, so they must be bit-identical."""
+    assert MODEM.cir_rescue is False  # shipped default OFF
+    idx = 7
+    good_base = good_arb = good_cir = 0
+    for s in range(20):
+        rng = np.random.default_rng(1000 + s)
+        cap = chunk_bits(PHY, idx)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, idx, seq=s & 0xFF)
+        rx = make_channel("good", 8.0, seed=5000 + s,
+                          bandwidth_hz=PHY.bandwidth_hz)(tx)
+        MODEM.cir_equalize = False
+        MODEM.cir_rescue = False
+        rb = MODEM.receive(rx)
+        MODEM.cir_equalize = True
+        rc = MODEM.receive(rx)
+        MODEM.cir_equalize = False
+        MODEM.cir_rescue = True
+        ra = MODEM.receive(rx)
+        MODEM.cir_rescue = False
+        good_base += bool(rb.ok and rb.payload == data)
+        good_cir += bool(rc.ok and rc.payload == data)
+        good_arb += bool(ra.ok and ra.payload == data)
+    # union semantics: arbitration never loses a base frame and keeps the
+    # good-path CIR gain (measured on these seeds: base 4, CIR 16)
+    assert good_base <= good_arb
+    assert good_cir <= good_arb
+    assert good_arb >= 12
+    # moderate frames the reference decodes must be bit-identical under
+    # arbitration (CIR never runs on them)
+    ident = n_b = 0
+    for s in range(8):
+        rng = np.random.default_rng(1000 + s)
+        cap = chunk_bits(PHY, idx)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, idx, seq=s & 0xFF)
+        rx = make_channel("moderate", 10.0, seed=5000 + s,
+                          bandwidth_hz=PHY.bandwidth_hz)(tx)
+        MODEM.cir_equalize = False
+        MODEM.cir_rescue = False
+        rb = MODEM.receive(rx)
+        MODEM.cir_rescue = True
+        ra = MODEM.receive(rx)
+        MODEM.cir_rescue = False
+        if rb.ok and rb.payload == data:
+            n_b += 1
+            ident += int(ra.ok and ra.payload == data)
+    assert n_b >= 4  # most reference decodes survive to the union
+    assert ident == n_b
+    # AWGN neutrality on the pinned r32@-16.0 threshold frame
+    rng = np.random.default_rng(1000)
+    cap = chunk_bits(PHY, 19)
+    data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+    tx, _ = MODEM.build(data, 19, seq=0)
+    rx = make_channel("awgn", -16.0, seed=5000,
+                      bandwidth_hz=PHY.bandwidth_hz)(tx)
+    MODEM.cir_rescue = False
+    rb = MODEM.receive(rx)
+    MODEM.cir_rescue = True
+    ra = MODEM.receive(rx)
+    MODEM.cir_rescue = False
+    assert rb.ok and ra.ok
+    assert rb.payload == ra.payload == data
