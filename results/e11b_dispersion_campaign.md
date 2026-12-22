@@ -321,17 +321,23 @@ single take (advisor-reviewed):
   rule can resolve -- so small captures are not admissible evidence.
 - **Pre-agreed pass criteria for the default flip** (fixed before the
   field results, so the results decide it without further argument):
-  1. Non-inferiority on PAIRED DISCORDANT COUNTS, McNemar-style: per
-     capture, the number of frames OFF-only decodes (CIR losses) must not
-     significantly exceed the number CIR-only decodes (exact binomial /
-     McNemar, one-sided alpha = 0.05); pooled across the series the same
-     test at the series level.  Raw percentage-point tolerances are not
-     used -- they cannot resolve small captures.  The counts and decision
-     procedure are implemented and pinned in tools/mcnemar.py, so the
-     criteria are decided by tested code, not by hand.
+  1. Flip gate -- POOLED PAIRED NON-INFERIORITY against a stated margin:
+     over all frames of the series, the paired difference in hit rates
+     (CIR-on minus CIR-off) must have a one-sided 95% confidence-interval
+     lower bound >= -1 pp.  Per-capture McNemar is a HARM FLAG, not the
+     gate: its "parity" verdict means only "no significant loss detected",
+     which at ~50 frames per capture and few discordant pairs has little
+     power against a modest loss -- non-inferiority against the margin is
+     the claim that needs the power, and the pooled interval has it.
+     The counts, the interval, and the decision procedure are implemented
+     and pinned in tools/mcnemar.py, so the criteria are decided by tested
+     code, not by hand.
   2. Gain present: >= +10pp on at least TWO captures, or on one capture
-     with a McNemar-significant paired gain (one good-path capture alone
-     could be chance at n=50-200).
+     whose paired gain is significant at alpha/K, K = the number of
+     captures in the series.  Six one-sided looks at alpha=0.05 give about
+     a 26% chance of at least one false significance claim under equal
+     performance -- the same inflation guards the per-capture harm flags.
+     One good-path capture alone could be chance at n=50-200.
   3. Stage-3 red lines unchanged (AWGN neutrality at 200f, r64 −19.0).
   4. **Pre-registered counting rules:** a capture where BOTH settings decode
      nothing carries no information -- excluded from the pooled test and
