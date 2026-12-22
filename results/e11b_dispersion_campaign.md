@@ -217,9 +217,10 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    −1 per 20 frames ≈ −10 per 200, which −2 passes comfortably, and it is
    also inside paired-binomial noise (≈±4 at that discordance count).  It
    is recorded here as a PASS against the pre-set rule, not as a loosened
-   one.  (Update: the blemish was later CLOSED, not merely accepted -- see
-   the variance-calibration probe below; the numbers here stand as the
-   training-residual rule's record.)  The recurring −1/−2 direction across
+   one.  (Update: the blemish was later probed -- margin screen and
+   variance probe, both below; neither produced a measurable fix, and the
+   family-4 run showed a −8 under BOTH variance rules.  The numbers here
+   stand as the training-residual rule's record.)  The recurring −1/−2 direction across
    three seed families at this point was probed with a selection-margin
    screen (advisor action item):
    W8 required to win its held-out comparison by 1% or 3% instead of the
@@ -271,20 +272,26 @@ of 20 windows, good-path picks W8 in 17–19 of 20.
    coordinated TX/RX capture is ever made, re-run this battery on it before
    any default change.
 
-### Variance-calibration probe (advisor hypothesis, ADOPTED)
+### Variance-calibration probe (advisor hypothesis, ADOPTED -- measured effect within noise)
 
-Hypothesis: if W8's held-out wins at moderate are decisive yet W8 decodes
-worse there, the selector's criterion isn't predicting payload performance
-because the LLR scale is miscalibrated -- variance from the TRAINING
-residual understates the error a data cell sees while the fit drifts.
+Hypothesis (advisor): if W8's held-out wins at moderate are decisive yet W8
+decodes worse there, the LLR scale may be miscalibrated -- variance from the
+training residual understates the error a data cell sees while the fit
+drifts.
 
 Probe: replace the variance with the held-out prediction MSE at the selected
 window (the error an unseen pilot cell sees -- estimation noise included,
-no dof fudge needed since those cells were never fitted).  200 frames,
-family-3: moderate@+10 **144 -> 146 = base exactly**; good@+8 155 -> 154
-(noise).  The gap closed; adopted in both stacks (S < 4 windows keep the
-training residual with the pooled 2K dof correction -- no held-out estimate
-exists there).
+no dof fudge needed since those cells were never fitted).  Measured effect
+(200 frames): family-3 moderate@+10 144 -> 146; family-4 moderate@+10
+140 -> 140; family-4 mod_fast@+10 117 -> 118.  The average effect is about
++1 frame in 200 -- **indistinguishable from zero**.  What the data support:
+the rule is harmless (AWGN exactly neutral, good paths unchanged) and more
+principled (out-of-sample error beats an in-sample residual that the fit
+chases).  What they do NOT support: any claim that it "closed" the
+moderate gap or that the dips were a variance artifact -- family 4 shows
+−8 under BOTH rules.  Adopted anyway in both stacks on the harmless-and-
+better-calibrated grounds (S < 4 windows keep the training residual with
+the pooled 2K dof correction -- no held-out estimate exists there).
 
 Full 8-point revalidation, 200 frames/point, family-3 seeds, CIR on:
 
@@ -348,6 +355,49 @@ FAIL stated as-is -- the rule was pre-committed, the attribution run says
 the cause is not the adoption, and the advisor decides what the control
 wobble means for the flip criteria.  Default remains OFF.
 
+### Pooled paired statistics and the three-arm decomposition (both runs done)
+
+Per-frame results for moderate@+10 and mod_fast@+10 across ALL FOUR
+families (200 frames each, n=800 per point, deterministic re-runs
+reproducing the historical counts), fed to tools/mcnemar.py:
+
+| point | b (CIR-only) | c (off-only) | net | exact p_loss | CI95 lower | 1pp gate |
+|---|---|---|---|---|---|---|
+| moderate@+10 | 22 | 37 | −15/800 (−1.9pp) | **0.0337** | −0.0345 | FAILED |
+| mod_fast@+10 | 27 | 41 | −14/800 (−1.75pp) | 0.0571 | −0.0344 | FAILED |
+
+So the pooled check does see the small loss the per-family rules argued
+about: moderate is a statistically real −1.9pp (p=0.034 one-sided),
+mod_fast a borderline −1.75pp (p=0.057), and BOTH fail the −1pp pooled
+CI gate.  The suspicion that a small real loss exists at moderate is
+CONFIRMED by the pooled paired data.
+
+Three-arm family-4 decomposition (base / W2t-forced / adaptive, 200 frames):
+
+| point | base | W2t-forced | adaptive | W2t-vs-base (b/c) | adaptive-vs-base (b/c) |
+|---|---|---|---|---|---|
+| moderate@+10 | 148 | **123 (−25)** | 140 (−8) | 6/31 | 5/13 |
+| mod_fast@+10 | 124 | **94 (−30)** | 118 (−6) | 6/36 | 6/12 |
+
+The cause is the TIME MODEL, not the selector: forcing the time model at
+W2 loses 25–30 frames against the plain per-cell reference, and the
+per-window W8 selection already claws back most of it (recovering 17 of
+24 and 24 of 30) but not all.  The selector is doing its job on its own
+criterion (held-out pilot prediction error) and the time model genuinely
+predicts held-out pilots better -- yet payload decodes worse at these
+points, which says the held-out-pilot criterion is an imperfect proxy for
+payload-cell performance on fast-fading realisations.  Open design
+question for the advisor (NOT executed): the natural remedy is a third
+selection candidate -- the plain per-cell chord reference itself, scored
+on the same held-out error, so CIR is used only where it beats the
+reference.  Whether that fixes the wobble depends on whether the
+held-out criterion ranks the reference correctly at these points, which
+the current data cannot tell; it would need its own revalidation cycle.
+
+Both runs' inputs are in /tmp/pre/e11b0_pooled_pairs.{py,log,json} and
+/tmp/pre/e11b0_three_arm.{py,log}; the pooled counts above are the
+artefact-of-record for the memo.
+
 ### Field-capture plan and pre-agreed default-flip criteria
 
 One capture is one channel realization, so the plan is a SERIES, not a
@@ -365,14 +415,19 @@ single take (advisor-reviewed):
   rule can resolve -- so small captures are not admissible evidence.
 - **Pre-agreed pass criteria for the default flip** (fixed before the
   field results, so the results decide it without further argument):
-  1. Flip gate -- POOLED PAIRED NON-INFERIORITY against a stated margin:
-     over all frames of the series, the paired difference in hit rates
-     (CIR-on minus CIR-off) must have a one-sided 95% confidence-interval
-     lower bound >= -1 pp.  Per-capture McNemar is a HARM FLAG, not the
-     gate: its "parity" verdict means only "no significant loss detected",
-     which at ~50 frames per capture and few discordant pairs has little
-     power against a modest loss -- non-inferiority against the margin is
-     the claim that needs the power, and the pooled interval has it.
+  1. Flip gate -- NET BENEFIT across the series, with per-capture harm
+     flagged.  The numeric gate: over all frames of the series, the paired
+     difference in hit rates (CIR-on minus CIR-off) must have a one-sided
+     95% confidence-interval lower bound >= -1 pp.  This is deliberately
+     NOT called non-inferiority: a pooled check over a heterogeneous series
+     lets large good-path gains offset a small moderate-path loss, and
+     +70pp on good paths against -1pp on moderate is a declared, favorable
+     trade -- say so openly rather than dressing it as non-inferiority.
+     If moderate-path protection is ever wanted, stratify the check by
+     baseline decode-rate bands (tools/mcnemar.py takes any (b, c, n)
+     slice).  Per-capture McNemar is a HARM FLAG, not the gate: its
+     "parity" verdict means only "no significant loss detected", which at
+     ~50 frames per capture has little power against a modest loss.
      The counts, the interval, and the decision procedure are implemented
      and pinned in tools/mcnemar.py, so the criteria are decided by tested
      code, not by hand.
@@ -393,6 +448,16 @@ single take (advisor-reviewed):
      evidence of benefit, and the feature exists for the good-path gain;
      flipping on parity would spend the model-mismatch risk budget for
      nothing.
+
+**Amendment 1 (2026-12-22, this review round) -- the control gate.**  The
+stage-3 per-point control rule ("on >= base - 2" at 200 frames) was
+mis-specified: the unpaired noise on a count difference at n=200 is about
++/--9, so a -2 tolerance cannot distinguish a real loss from wobble
+(family 4's mod_fast -6 is inside that band).  The family-4 FAIL stands on
+record under the rule as written.  AMENDED, effective for future runs only:
+the control gate is a PAIRED, POOLED test across >= 2 seed families
+(McNemar-style discordant counts, harm-flag semantics at alpha/K, pooled
+CI as in criterion 1) -- not a per-point percentage tolerance at n=200.
   Model-mismatch risk the advisor flagged (sample-clock offset, residual
   CFO, AGC action, filter ripple, impulsive noise) is exactly what a
   separate-receiver series exercises; a time-varying per-tap fit may

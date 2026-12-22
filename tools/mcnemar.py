@@ -23,12 +23,16 @@ Two distinct procedures live here, and the difference matters:
    at one-sided alpha=0.05 would otherwise give ~26% chance of at least
    one false "significant loss" under equal performance).
 
-2. POOLED NON-INFERIORITY (the actual flip gate).  Over all frames of the
-   series, the paired difference in hit rates p_d = (b - c) / n with
-   SE = sqrt((b + c) - (b - c)^2 / n) / n gets a one-sided 95% confidence
-   interval; non-inferiority holds when the lower bound is >= -margin
-   (margin: 1 pp, pre-registered).  This is the check with the power to
-   bound a modest loss; the per-capture McNemar only flags harm.
+2. POOLED PAIRED NET-BENEFIT GATE (the actual flip gate).  Over all
+   frames of the series, the paired difference in hit rates
+   p_d = (b - c) / n with SE = sqrt((b + c) - (b - c)^2 / n) / n gets a
+   one-sided 95% confidence interval; the gate holds when the lower bound
+   is >= -margin (margin: 1 pp, pre-registered).  This is deliberately
+   NOT called non-inferiority: pooled over a heterogeneous series it lets
+   large good-path gains offset a small moderate-path loss -- a declared
+   net-benefit trade.  For moderate-path protection, stratify by baseline
+   decode-rate bands and check each slice (this function takes any
+   (b, c, n)).  The per-capture McNemar only flags harm.
 
 A gain claim needs the effect on at least TWO captures, or one capture at
 the alpha/K-adjusted threshold.  A series that ends without a qualifying
