@@ -504,24 +504,60 @@ so it dominates always-on CIR at every measured point.
   median 1.43 s (arb) vs 1.68 s (base) — arb is FASTER at the median
   because CIR LLRs converge the LDPC earlier on frames it rescues —
   max 2.21 s, inside the 4.7 s budget.  Moderate: median identical
-  (0.21 s), max 0.89 s on failing frames.
-- *False accepts*: one extra CRC-16 gate per already-failing block per
-  window (~2^-16).  Measured: 0 bogus accepts in 150 deep-noise frames
-  (r20@−22, both arms) plus 0 across the three AWGN neutrality points
-  (200f each, both arms).  CRC-16 suffices; no LDPC-syndrome condition
-  was needed at the measured rate.
+  (0.21 s), max 0.89 s on failing frames.  **Pure-noise windows** (the
+  unattended-receiver case, no valid frame): timing is unchanged by
+  construction — a spy count on signal-free buffers shows the header is
+  never acquired and the CIR equaliser is never called (0 calls over
+  repeated 200k-sample noise windows); the r20@−19.0 numbers above are a
+  signal-bearing window and say nothing about the pure-noise case.
+- *False accepts* (advisor round 6, claim tightened): the real argument is
+  **analytical**.  An accept needs the LDPC decoder to converge to a valid
+  codeword on noise AND the block CRC-16 to pass; convergence on noise is
+  already rare, so the effective false-accept rate sits far below the
+  2^-16 CRC factor alone.  The second attempt roughly doubles the exposure
+  per failed block.  The empirical 0/150 deep-noise frames (r20@−22,
+  both arms) and 0 across the three neutrality points are consistent with
+  this but are NOT evidence at the 2^-16 level -- at that rate no feasible
+  run could exhibit a false accept.  The observable at a useful rate is
+  the LDPC convergence itself on noise-only blocks: a 1.2×10^5-block count
+  across Eb/N0 0.0–1.5 dB (the threshold region for the mcs7 payload code,
+  production max_iter=150) is running; the rule-of-three bound on the
+  convergence rate times the analytical CRC factor is the falsifiable
+  statement.  No LDPC-syndrome condition is needed at that bound.
 - *Multi-block*: per-block arbitration (retains the most gain; per-block
   CRCs already exist).
+- *ARQ priors on failures* (advisor round 6): when both attempts fail,
+  the stored per-block LLRs remain the reference path's (CIR LLRs enter
+  the prior only where a block was actually accepted from the CIR path).
+  Pinned by `test_cir_rescue_arq_combining_failure_path`: at AWGN
+  mcs7@+5.0 (single-shot 0/12, two-copy combining 12/12 with arbitration
+  off and on), blocks failing in both arms carry identical priors across
+  arms, and two-copy combining decodes with arbitration on -- the
+  multi-copy path the single-shot batteries never exercise.
 
-**Effect on the flip decision**: under arbitration the pooled net-benefit
-gate is much easier to satisfy because the loss is excluded by design
-apart from false accepts (measured zero at the ~2^-16 rate).  The
-remaining field-series questions become compute and false-accept behaviour
-on real channels, not channel-model risk.  Default remains OFF pending the
-field series and the C++ port decision (Python-only so far; the port
-mirrors `Modem.cir_rescue` if arbitration is adopted).  Battery logs:
+**Effect on the flip decision — Amendment 2 (2026-12-22, advisor round 6):**
+the pooled-gain gate was designed around a loss that arbitration removes
+by construction, so it is replaced.  Under arbitration the flip gate is:
+
+(a) **no loss by construction** — verified by paired counts on the field
+captures (c=0, i.e. no capture frame the reference decodes is lost);
+(b) **zero false accepts** in the field series, backed by the analytical
+bound above (convergence-on-noise × CRC factor);
+(c) **timing inside budget** on both pure-noise and signal-bearing
+windows;
+(d) **a measured gain on at least one real capture**.
+
+Parity on real channels still means opt-in; a measured gain means flip.
+
+**Port decision (advisor round 6): HOLD** the C++ port until the field
+series is under way.  Field captures are offline files and the Python
+path decodes them, so the port blocks nothing; the port is the expensive
+part and the field series is what says whether the feature is worth
+adopting; and the CIR solver pass-by-value bug showed ports carry real
+risk — port once, after adoption is called.  The Python default stays OFF
+until the field series reports.  Battery logs:
 /tmp/pre/e11b0_arbitration.{py,log}, /tmp/pre/e11b0_arb_deep.py,
-/tmp/pre/e11b0_arb_timing.log.
+/tmp/pre/e11b0_arb_timing.log, /tmp/pre/e11b0_ldpc_noise_count.py.
 
 ### Field-capture plan and pre-agreed default-flip criteria
 

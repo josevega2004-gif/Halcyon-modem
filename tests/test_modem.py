@@ -484,3 +484,38 @@ def test_cir_rescue_arbitration():
     MODEM.cir_rescue = False
     assert rb.ok and ra.ok
     assert rb.payload == ra.payload == data
+
+
+def test_cir_rescue_arq_combining_failure_path():
+    """ARQ prior + multi-copy combining under arbitration (advisor round 6):
+    on a copy-1 frame where the attempts fail, the stored per-block LLRs
+    must match the reference (cir_rescue=False) behaviour for every block
+    that fails in both arms -- CIR LLRs only enter the prior where a block
+    was actually accepted from the CIR path.  And two-copy combining must
+    still decode with arbitration on; the single-shot batteries never
+    exercise this path.  Measured at AWGN mcs7@+5.0, seeds 20000+s:
+    single-shot 0/12, two-copy combining 12/12 with arbitration off and
+    on."""
+    for s in range(6):
+        rng = np.random.default_rng(20000 + s)
+        cap = chunk_bits(PHY, 7)
+        data = rng.integers(0, 256, cap // 8, dtype=np.uint8).tobytes()
+        tx, _ = MODEM.build(data, 7, seq=s & 0xFF)
+        ch = make_channel("awgn", 5.0, seed=21000 + s,
+                          bandwidth_hz=PHY.bandwidth_hz)
+        rx1, rx2 = ch(tx), ch(tx)
+        MODEM.cir_rescue = False
+        r_off = MODEM.receive(rx1)
+        MODEM.cir_rescue = True
+        r_arb = MODEM.receive(rx1)
+        assert not (r_off.ok and r_off.payload == data)
+        assert not (r_arb.ok and r_arb.payload == data)
+        # blocks failing in BOTH arms keep the reference LLR as the prior
+        for b in range(len(r_off.block_llrs)):
+            if not r_off.blocks_ok[b] and not r_arb.blocks_ok[b]:
+                assert np.array_equal(r_off.block_llrs[b],
+                                      r_arb.block_llrs[b])
+        # two-copy combining decodes with arbitration on
+        r2 = MODEM.receive(rx2, prior=r_arb.block_llrs)
+        MODEM.cir_rescue = False
+        assert r2.ok and r2.payload == data
