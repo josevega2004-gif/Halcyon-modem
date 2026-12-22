@@ -523,9 +523,13 @@ so it dominates always-on CIR at every measured point.
 
   **Wrong-codeword convergence count (COMPLETE, 120,000 blocks):** noise
   LLRs through the mcs7 payload code (n=1392, rate 1/2, production
-  max_iter=150), wrong-codeword convergences logged separately from
-  correct ones, per level (Eb/N0, blocks, converged-correct, converged-
-  WRONG, CRC passes):
+  max_iter=150).  Convention: each block transmits a RANDOM information
+  word (not all-zero); "correct" below means converging to the
+  transmitted codeword.  The synthetic blocks carry no embedded CRC, so
+  the CRC-pass column is VACUOUS by construction (random info passes the
+  check at probability ~2^-16 per draw regardless of decoder behaviour)
+  and is shown only to record that no surprise occurred; the CRC factor
+  in the bound stays analytical:
 
   | Eb/N0 (dB) | blocks | correct | WRONG-codeword | CRC passes |
   |---|---|---|---|---|
@@ -550,13 +554,16 @@ so it dominates always-on CIR at every measured point.
   **False-accept bound (per attempt):** P(wrong convergence) × P(CRC pass
   | wrong codeword).  The second factor is taken analytically at 2⁻¹⁶ ≈
   1.5×10⁻⁵ — an ASSUMPTION (wrong-codeword convergences passing the block
-  CRC are plausibly independent of each other, but it is an assumption;
-  measured 0/120 wrong-codeword CRC passes is consistent and cannot bound
-  it tighter).  Bounds:
+  CRC are plausibly independent of each other, but it is an assumption).
+  It is also CONSERVATIVE: CRC-16 detects every short burst and low-weight
+  error pattern with certainty, so wrong codewords that differ from the
+  transmitted one by few bits cannot pass at all — only higher-weight
+  patterns can, and they are the less likely wrong codewords.  Bounds:
   - operating regime (−3 dB): 7.5×10⁻⁵ × 1.5×10⁻⁵ ≈ **1.1×10⁻⁹ per
-    attempt**; at a stated unattended-receiver rate of 10⁴ failed
-    payload blocks/day: ≈1.1×10⁻⁵ false accepts/day ≈ one expected event
-    per ~250 years.
+    attempt**.  The per-day figure is a FUNCTION of the failed-block rate
+    F (which scales with the header false-alarm rate on a busy band):
+    ≈1.1×10⁻⁹·F per day — at F=10³/day one expected event per ~2,500
+    years; F=10⁴/day per ~250 years; F=10⁵/day per ~25 years.
   - pessimistic threshold envelope (worst level, 1.5 dB, Poisson-95% rate
     bound 4.2×10⁻³): 6.4×10⁻⁸ per attempt → at the same block rate,
     ≈6.4×10⁻⁴/day ≈ one per ~4 years — and that level is irrelevant in
@@ -564,10 +571,14 @@ so it dominates always-on CIR at every measured point.
     arbitration.
 
   "CRC-16 alone suffices" rests on this bound, not on the 0/150 deep-noise
-  result.  A deterministic repeat with per-event iteration logging
-  (/tmp/pre/e11b0_ldpc_noise_count.py, same seeds) is running as a
-  reproduction check; the expected event set is the 120 above with
-  iteration counts.
+  result.  A same-seed repeat with per-event iteration logging
+  (/tmp/pre/e11b0_ldpc_noise_count.py, started 2026-12-22 16:55, seeds
+  700000+level·1000+chunk) is running as a DETERMINISM CHECK — it is not
+  an independent replication and its blocks are not pooled with the
+  counts above; the expected event set is exactly the 120 wrong-codeword
+  events with their iteration counts.  Fresh seeds at −3 dB would tighten
+  the operating-regime bound but at the 10⁻⁹ level that compute is not
+  warranted.
 - *Multi-block*: per-block arbitration (retains the most gain; per-block
   CRCs already exist).
 - *ARQ priors on failures* (advisor round 6): when both attempts fail,
