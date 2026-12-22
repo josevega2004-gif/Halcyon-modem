@@ -684,6 +684,60 @@ Until that series passes, the default stays OFF in both stacks and the
 equaliser ships as an opt-in capability (`Modem.cir_equalize = True`,
 `--cir`).
 
+### External-review field-qualification protocol (2026-12-22)
+
+An external reviewer endorsed the arbitration design and the port hold,
+with a field-capture acceptance protocol to record alongside Amendment 2:
+
+| test | required result |
+|---|---|
+| normal-path successful blocks | never displaced by CIR |
+| normal-path successful frames | no regression |
+| failed normal-path blocks | CIR may add CRC-valid blocks |
+| false accepts | zero observed; report exposure + confidence bound |
+| AWGN-like captures | no unexplained changes |
+| fading/dispersion captures | at least one reproducible gain |
+| timing | within the 4.7 s budget |
+| ARQ combining | no corruption of normal-path soft priors |
+| repeatability | same result on repeated offline runs |
+
+Plus two reviewer qualifications, both recorded:
+
+1. **The guarantee is about the arbitration logic, not the whole
+   receiver.**  Real-capture qualification must additionally verify
+   alignment, block identity, CRC handling, and state isolation between
+   the two paths.  Field runs must record separately: wrong LDPC
+   convergences, CRC failures/passes, independently payload-verified
+   accepts, duplicate/mismatched block identities, and any acceptance
+   difference between paths.  The false-accept bound stays a stated
+   bound with assumptions, never a "measured field probability".
+2. **Paired-capture reporting:** the normal receiver and the arbitration
+   receiver process the *exact same recorded samples*, identical config
+   and decoder settings, reporting block-level AND full-frame outcomes
+   (frame-level rates alone can hide partial recovery or block-identity
+   bugs).
+
+**Mixed-outcome ARQ combining test — structural analysis.**  The reviewer
+asked for a test where the reference accepts some blocks, CIR rescues a
+subset, the sender retransmits the rest, and combining finishes the frame.
+Measured: **every current rung carries exactly one block per frame**
+(probed across rungs 7–15 via `build()`; the format allows up to 12 but no
+rung populates more).  With a single block per frame a mixed per-block
+outcome is *unreachable*: either the reference passes (CIR never runs) or
+the one block fails both attempts and the prior path is exactly the
+already-pinned failure case (`test_cir_rescue_arq_combining_failure_path`,
+which exercises two-copy combining with arbitration on).  Per-block
+arbitration is therefore future-proofing for multi-block rungs; when one
+exists, the mixed-outcome test becomes load-bearing and this note says so.
+
+**Reviewer decision recorded:** `cir_rescue` stays off by default; the
+always-on `--cir` analysis mode stays; paired hardware field-capture
+series runs before any port; adoption then port, with Python/C++ parity
+on the same capture corpus required before production enablement; the r64
+sensitivity baseline is preserved as a release regression test; the
+E11b simulation results above stand as the acceptance baseline and are
+not retuned after field results arrive.
+
 ### snr_db consumer audit (pre-flip precondition)
 
 The two equaliser paths report different `snr_db` scales (the flat-gain
