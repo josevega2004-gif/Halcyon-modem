@@ -519,11 +519,55 @@ so it dominates always-on CIR at every measured point.
   both arms) and 0 across the three neutrality points are consistent with
   this but are NOT evidence at the 2^-16 level -- at that rate no feasible
   run could exhibit a false accept.  The observable at a useful rate is
-  the LDPC convergence itself on noise-only blocks: a 1.2×10^5-block count
-  across Eb/N0 0.0–1.5 dB (the threshold region for the mcs7 payload code,
-  production max_iter=150) is running; the rule-of-three bound on the
-  convergence rate times the analytical CRC factor is the falsifiable
-  statement.  No LDPC-syndrome condition is needed at that bound.
+  the LDPC convergence itself on noise-only blocks.
+
+  **Wrong-codeword convergence count (COMPLETE, 120,000 blocks):** noise
+  LLRs through the mcs7 payload code (n=1392, rate 1/2, production
+  max_iter=150), wrong-codeword convergences logged separately from
+  correct ones, per level (Eb/N0, blocks, converged-correct, converged-
+  WRONG, CRC passes):
+
+  | Eb/N0 (dB) | blocks | correct | WRONG-codeword | CRC passes |
+  |---|---|---|---|---|
+  | −3.0 | 20,000 | 0 | **0** | 0 |
+  | −2.0 | 20,000 | 0 | **0** | 0 |
+  | 0.0 | 20,000 | 2 | 0 | 0 |
+  | 0.5 | 20,000 | 365 | 4 | 0 |
+  | 1.0 | 20,000 | 5,591 | 47 | 0 |
+  | 1.5 | 20,000 | 15,879 | 69 | 0 |
+
+  **Regime relevance (measured, not assumed):** production payload LLRs
+  from genuinely failing blocks (moderate@+10 and mod_fast@+10, f4) have
+  implied Eb/N0 ≈ −3.2 dB (median |LLR| 0.97, implied σ² 2.07 vs the
+  textbook 2.09 at that point — the synthetic generator's scale matches
+  the real distribution to ~1%); 72 real captures contained zero
+  converged-but-CRC-fail blocks.  The wrong-codeword events above live
+  ABOVE threshold, where production blocks decode correctly anyway; the
+  regime arbitration actually feeds (failing blocks, ≈−3 dB) produced
+  **0 wrong convergences in 40,000 blocks** → rule-of-three bound
+  7.5×10⁻⁵ per block-attempt there.
+
+  **False-accept bound (per attempt):** P(wrong convergence) × P(CRC pass
+  | wrong codeword).  The second factor is taken analytically at 2⁻¹⁶ ≈
+  1.5×10⁻⁵ — an ASSUMPTION (wrong-codeword convergences passing the block
+  CRC are plausibly independent of each other, but it is an assumption;
+  measured 0/120 wrong-codeword CRC passes is consistent and cannot bound
+  it tighter).  Bounds:
+  - operating regime (−3 dB): 7.5×10⁻⁵ × 1.5×10⁻⁵ ≈ **1.1×10⁻⁹ per
+    attempt**; at a stated unattended-receiver rate of 10⁴ failed
+    payload blocks/day: ≈1.1×10⁻⁵ false accepts/day ≈ one expected event
+    per ~250 years.
+  - pessimistic threshold envelope (worst level, 1.5 dB, Poisson-95% rate
+    bound 4.2×10⁻³): 6.4×10⁻⁸ per attempt → at the same block rate,
+    ≈6.4×10⁻⁴/day ≈ one per ~4 years — and that level is irrelevant in
+    practice because above-threshold blocks decode, they are not fed to
+    arbitration.
+
+  "CRC-16 alone suffices" rests on this bound, not on the 0/150 deep-noise
+  result.  A deterministic repeat with per-event iteration logging
+  (/tmp/pre/e11b0_ldpc_noise_count.py, same seeds) is running as a
+  reproduction check; the expected event set is the 120 above with
+  iteration counts.
 - *Multi-block*: per-block arbitration (retains the most gain; per-block
   CRCs already exist).
 - *ARQ priors on failures* (advisor round 6): when both attempts fail,
