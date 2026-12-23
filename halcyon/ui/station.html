@@ -247,6 +247,34 @@
       </div>
 
       <div class="blk">
+        <h3>Sound card <em><span class="dot" id="scLed"></span></em></h3>
+        <div class="radstate" id="scState">no sound-card radio — any USB or analog rig</div>
+        <div class="radrow">
+          <select class="sel" id="scIn" style="flex:1" title="audio input"></select>
+          <select class="sel" id="scOut" style="flex:1" title="audio output"></select>
+          <button class="minibt" id="scRefresh" title="reload the device list">I/O</button>
+        </div>
+        <div class="radgrid">
+          <label>PTT</label>
+          <select class="sel" id="scPtt">
+            <option value="none">none</option>
+            <option value="vox">VOX</option>
+            <option value="serial">serial</option>
+            <option value="rigctld">rigctld</option>
+          </select>
+          <label>Port</label><input class="ipt" id="scPort" placeholder="/dev/ttyUSB0" spellcheck="false">
+          <label>rigctld</label><input class="ipt" id="scRig" value="127.0.0.1:4532" spellcheck="false">
+        </div>
+        <div class="radrow">
+          <button class="minibt wide" id="scConnect">Connect</button>
+        </div>
+        <div class="radrow">
+          <button class="minibt wide" id="scListen" disabled>Listen &amp; decode 3 s</button>
+        </div>
+        <div class="hint">Any audio radio · tune the rig; dials within ±90 Hz · AGC slow or off</div>
+      </div>
+
+      <div class="blk">
         <h3>Services <em id="svcNote">off</em></h3>
         <div class="radrow">
           <button class="minibt wide" id="svcStart">Start modem host</button>
@@ -438,6 +466,10 @@ const now = () => new Date().toTimeString().slice(0, 8);
 
 /* --------------------------------------------------------------- HL2 radio */
 const R = { connected: false, info: null, air: true, poll: null, busy: false };
+/* DEV is the developer flag from the server config: it is what lets the
+   simulated channel exist on the page at all.  A regular user sees radios and
+   the air, never the ionosphere. */
+let DEV = false;
 
 function radioPost(path, body) {
   return fetch(path, {
@@ -470,8 +502,9 @@ function renderRadio() {
   const badge = $('#linkBadge');
   if (badge) {
     badge.textContent = BUNDLE ? 'STANDALONE FILE'
-      : (R.connected ? 'HL2 CONNECTED' : 'SIMULATED IONOSPHERE');
+      : (R.connected ? 'HL2 CONNECTED' : (DEV ? 'SIMULATED IONOSPHERE' : 'NO RADIO'));
     badge.className = 'sim' + (R.connected && !BUNDLE ? ' on' : '');
+    badge.hidden = !R.connected && !DEV && !BUNDLE;
   }
   const c = $('#radConnect');
   if (c) c.textContent = R.connected ? 'Disconnect' : 'Connect';
@@ -545,7 +578,7 @@ async function disconnectRadio() {
   try { await radioPost('/api/radio/disconnect', {}); } catch (e) { /* already gone */ }
   R.info = null;
   renderRadio();
-  addNote('radio disconnected — back to the simulated ionosphere');
+  addNote(DEV ? 'radio disconnected — back to the simulated ionosphere' : 'radio disconnected');
 }
 
 async function pushRadioSettings() {
@@ -798,6 +831,126 @@ $$('.bwrow button').forEach(b => b.addEventListener('click', async () => {
   await hostCmd('BW' + b.dataset.bw);
   addNote('bandwidth set to ' + b.dataset.bw + ' Hz for the modem host');
 }));
+/* ------------------------------------------------------------ sound card */
+const SC = { connected: false, info: null, busy: false };
+
+function renderSc() {
+  const led = $('#scLed');
+  if (led) led.className = 'dot' + (SC.connected ? ' on' : '');
+  const txt = $('#scState');
+  if (txt) {
+    txt.textContent = SC.connected && SC.info
+      ? `connected · PTT ${SC.info.ptt} · ${Math.round((SC.info.rate || 48000) / 1000)} kHz`
+      : 'no sound-card radio — any USB or analog rig';
+  }
+  const c = $('#scConnect');
+  if (c) c.textContent = SC.connected ? 'Disconnect' : 'Connect';
+  const l = $('#scListen');
+  if (l) l.disabled = !SC.connected || SC.busy;
+}
+
+async function scLoadDevices() {
+  try {
+    const d = await fetch('/api/soundcard/devices').then(readJson);
+    const fill = (sel, key) => {
+      if (!sel) return;
+      const keep = sel.value;
+      sel.innerHTML = '';
+      for (const dev of d.devices || []) {
+        if (!dev[key]) continue;
+        const o = document.createElement('option');
+        o.value = String(dev.index);
+        o.textContent = `${dev.index} · ${dev.name}`;
+        sel.appendChild(o);
+      }
+      if (keep) sel.value = keep;
+    };
+    fill($('#scIn'), 'max_input_channels');
+    fill($('#scOut'), 'max_output_channels');
+  } catch (e) { /* the list is best-effort; connect will report a real error */ }
+}
+
+async function scStatus() {
+  try {
+    const d = await fetch('/api/soundcard').then(readJson);
+    SC.connected = !!d.connected;
+    SC.info = d.connected ? d : null;
+  } catch (e) { SC.connected = false; SC.info = null; }
+  renderSc();
+}
+
+async function scConnect() {
+  if (SC.connected) {
+    try { await radioPost('/api/soundcard/disconnect', {}); } catch (e) { /* already gone */ }
+    SC.connected = false; SC.info = null; renderSc();
+    addNote('sound-card radio disconnected');
+    return;
+  }
+  const body = {
+    in_device: ($('#scIn') || {}).value || '',
+    out_device: ($('#scOut') || {}).value || '',
+    ptt: ($('#scPtt') || {}).value || 'none',
+    serial_port: (($('#scPort') || {}).value || '').trim(),
+    rigctld: (($('#scRig') || {}).value || '').trim()
+  };
+  try {
+    const d = await radioPost('/api/soundcard/connect', body);
+    if (d.error) throw new Error(d.error);
+    SC.info = d; SC.connected = true;
+    addNote(`sound-card radio connected · PTT ${d.ptt} · keep both dials within ±90 Hz`);
+  } catch (e) {
+    addNote('sound card: ' + String(e.message || e), 'bad');
+  }
+  renderSc();
+}
+
+async function scListen() {
+  if (!SC.connected || SC.busy) return;
+  SC.busy = true;
+  renderSc();
+  const secs = 3;
+  addNote(`listening on the sound card for ${secs} s…`);
+  try {
+    const d = await radioPost('/api/soundcard/decode',
+      { profile: S.profile, mcs: S.level, seconds: secs });
+    if (d.error) throw new Error(d.error);
+    const a = d.attempts[0];
+    if (d.waterfall) pushBurst(d.waterfall);
+    if (a.header_ok) {
+      addMsg('rx', a.decoded || '(header ok, payload not recovered)',
+        ['sound card', `${a.blocks_ok.filter(Boolean).length}/${a.blocks_ok.length} blocks`,
+         `${fmt(a.reported_snr)} dB`]);
+      addNote(`decoded ${d.captured_s} s of air in ${d.elapsed_s} s`);
+    } else {
+      addNote(`nothing decoded — header lost in ${d.captured_s} s of captured air`, 'warn');
+    }
+  } catch (e) {
+    addNote('sound card: ' + String(e.message || e), 'bad');
+  } finally {
+    SC.busy = false;
+    renderSc();
+  }
+}
+
+async function scSend(text, m) {
+  addMsg('tx', text, [`L${String(S.level + 1).padStart(2, '0')}`, `${m.bps} bps`, 'on air']);
+  lamp('tx');
+  try {
+    const d = await radioPost('/api/soundcard/transmit', {
+      profile: S.profile, mcs: S.level, text
+    });
+    if (d.error) throw new Error(d.error);
+    addNote(`keyed ${d.airtime_s} s · one half-duplex radio cannot hear its own burst — ` +
+            'Listen with a second receiver on frequency');
+    $('#stAir').textContent = `${d.airtime_s} s`;
+    $('#stBurst').textContent = `${d.sent.blocks} blk`;
+  } catch (e) {
+    addNote('sound card: ' + String(e.message || e), 'bad');
+  } finally {
+    lamp('rx');
+  }
+}
+
 /* --------------------------------------------------------------------- CAT */
 /* Hamlib's rigctld does the rig talking: frequency, mode, PTT, S-meter.  The
    standalone file has no server to ask, so the panel says so instead of
@@ -926,6 +1079,14 @@ async function applyUiConfig() {
     } catch (e) { dev = false; }
   }
   $$('[data-dev]').forEach(el => { el.hidden = !dev; });
+  DEV = dev;
+  // The simulated channel is an instrument for exercising the modem, not a way
+  // to operate a station: without the config file the toggle is not there, and
+  // sending with no radio connected says so instead of faking an ionosphere.
+  const rm = $('#radMode');
+  if (rm) rm.hidden = !dev;
+  const inp = $('#input');
+  if (inp && !dev) inp.placeholder = 'Message — Enter to transmit';
 }
 
 async function boot() {
@@ -937,7 +1098,9 @@ async function boot() {
   pickAuto(true);
   renderLevels();
   startWaterfall();
-  addNote('link established · audio path is simulated, nothing is transmitted on air');
+  if (DEV) addNote('link established · audio path is simulated, nothing is transmitted on air');
+  scLoadDevices();
+  scStatus();
 }
 
 function renderBands() {
@@ -1145,6 +1308,15 @@ async function send() {
     finally { S.busy = false; $('#send').disabled = false; input.focus(); }
     return;
   }
+  if (SC.connected) {
+    try { await scSend(text, m); }
+    finally { S.busy = false; $('#send').disabled = false; input.focus(); }
+    return;
+  }
+  if (!DEV) {
+    addNote('no radio connected — connect an HL2 radio or a sound-card radio first', 'warn');
+    return;
+  }
 
   addMsg('tx', text, [`L${String(S.level + 1).padStart(2, '0')}`, `${m.bps} bps`, `${fmt(snr)} dB`]);
   lamp('tx');
@@ -1218,6 +1390,9 @@ $('#radFind').addEventListener('click', radioFind);
 $('#radConnect').addEventListener('click', () => (R.connected ? disconnectRadio() : connectRadio()));
 $('#radPtt').addEventListener('click', togglePtt);
 $('#radListen').addEventListener('click', radioListen);
+$('#scConnect').addEventListener('click', scConnect);
+$('#scRefresh').addEventListener('click', scLoadDevices);
+$('#scListen').addEventListener('click', scListen);
 ['#radFreq', '#radRate', '#radLna', '#radDrive'].forEach(sel =>
   $(sel).addEventListener('change', pushRadioSettings));
 $$('#radMode button').forEach(b => b.addEventListener('click', () => {

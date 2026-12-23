@@ -366,3 +366,40 @@ def test_the_standalone_file_is_the_served_page_plus_one_bundle():
     assert bundle, "the standalone file carries no injected bundle"
     assert built.count("<script>window.HALCYON_BUNDLE") == 1
     assert built.replace(bundle.group(0), "", 1) == source
+
+
+def test_the_sound_card_session_is_a_radio_session():
+    """The sound-card panel is a radio source: connect reports its settings and
+    disconnect closes it, and a decode without a session is a clear refusal."""
+    import pytest
+
+    from halcyon import ui
+    from halcyon.ssb import SsbError
+
+    ui._soundcard_disconnect({})
+    assert ui.soundcard_status() == {"connected": False}
+    with pytest.raises(ValueError):
+        ui._soundcard_decode({"profile": "wide", "seconds": 0.5})
+
+    st = ui._soundcard_connect({"in_device": "", "out_device": "", "ptt": "none"})
+    try:
+        assert st["connected"] is True
+        assert st["ptt"] == "none"
+        assert ui.soundcard_status()["connected"] is True
+        # A serial PTT without a port is refused rather than half-connected.
+        with pytest.raises(ValueError):
+            ui._soundcard_connect({"ptt": "serial"})
+        assert ui.soundcard_status()["connected"] is True
+    finally:
+        ui._soundcard_disconnect({})
+    assert ui.soundcard_status() == {"connected": False}
+
+
+def test_the_regular_console_carries_no_simulated_channel_controls():
+    """A regular user sees radios and the air, never the ionosphere: the
+    simulated toggle, badge and startup note exist only with the developer
+    config, and sending with no radio says so."""
+    source = (Path(__file__).resolve().parents[1] / "halcyon" / "ui" / "station.html").read_text()
+    assert "rm.hidden = !dev" in source          # the Simulated toggle is dev-only
+    assert "'NO RADIO'" in source               # the badge never claims an ionosphere
+    assert "connect an HL2 radio or a sound-card radio first" in source

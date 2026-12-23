@@ -760,6 +760,161 @@ def _cat_disconnect(req: dict) -> dict:
     return {"connected": False}
 
 
+# ----------------------------------------------------------------- sound card
+# Any radio with an audio path is a radio here too: the RS-918's USB audio, an
+# IC-7200's built-in codec, or a plain analog transceiver on the line input.
+# The SSB front end in halcyon.ssb owns the audio and the keying; this section
+# only wires it to the console, so the web menu is no longer HL2-only.
+from . import ssb as ssbmod  # noqa: E402
+from .ssb import SsbConfig, SsbError, SsbFrontEnd  # noqa: E402
+
+_SC: SsbFrontEnd | None = None
+_SC_PARMS: dict = {}
+_SCLOCK = threading.Lock()
+
+
+def soundcard_status() -> dict:
+    with _SCLOCK:
+        sc = _SC
+    if sc is None:
+        return {"connected": False}
+    return {
+        "connected": True,
+        "in_device": _SC_PARMS.get("in_device"),
+        "out_device": _SC_PARMS.get("out_device"),
+        "rate": sc.cfg.rate,
+        "ptt": _SC_PARMS.get("ptt", "none"),
+    }
+
+
+def soundcard_devices() -> dict:
+    try:
+        return {"devices": ssbmod.list_devices()}
+    except SsbError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _sc_front_end(profile: str) -> SsbFrontEnd:
+    """A front end for one geometry, sharing the session's settings."""
+    with _SCLOCK:
+        if _SC is None:
+            raise ValueError("no sound-card radio connected")
+        parms = dict(_SC_PARMS)
+    phy = modem_for(profile).phy
+    cfg = SsbConfig(
+        rate=int(parms.get("rate") or ssbmod.RATE),
+        fs=int(phy.fs),
+        tx_gain=float(parms.get("tx_gain", 0.5)),
+        in_device=parms.get("in_device"),
+        out_device=parms.get("out_device"),
+    )
+    return SsbFrontEnd(cfg, ptt=_SC.ptt, modem=modem_for(profile))
+
+
+def _soundcard_connect(req: dict) -> dict:
+    global _SC, _SC_PARMS
+    kind = str(req.get("ptt") or "none").lower()
+    try:
+        ptt = ssbmod.make_ptt(
+            kind,
+            serial_port=str(req["serial_port"]) if req.get("serial_port") else None,
+            rigctld=str(req.get("rigctld") or "127.0.0.1:4532"),
+        )
+        in_dev = ssbmod.parse_device(req.get("in_device"))
+        out_dev = ssbmod.parse_device(req.get("out_device"))
+        rate = int(req.get("rate") or ssbmod.RATE)
+    except SsbError as exc:
+        raise ValueError(str(exc)) from exc
+    with _SCLOCK:
+        if _SC is not None:
+            _SC.close()
+        _SC = SsbFrontEnd(SsbConfig(rate=rate, in_device=in_dev, out_device=out_dev), ptt=ptt)
+        _SC_PARMS = {
+            "in_device": in_dev,
+            "out_device": out_dev,
+            "rate": rate,
+            "ptt": kind,
+        }
+    return soundcard_status()
+
+
+def _soundcard_disconnect(req: dict) -> dict:
+    global _SC, _SC_PARMS
+    with _SCLOCK:
+        if _SC is not None:
+            _SC.close()
+        _SC = None
+        _SC_PARMS = {}
+    return {"connected": False}
+
+
+def _soundcard_decode(req: dict) -> dict:
+    profile = str(req.get("profile", "wide"))
+    front = _sc_front_end(profile)
+    modem = front.modem
+    phy = modem.phy
+    table = table_for(phy)
+    idx = int(np.clip(int(req.get("mcs", 4)), 0, len(table) - 1))
+    seconds = float(np.clip(float(req.get("seconds", 3.0)), 0.5, 10.0))
+    t0 = time.perf_counter()
+    rx = front.capture(seconds)
+    res = modem.receive(rx) if rx.size else None
+    elapsed = time.perf_counter() - t0
+    payload = bytes(getattr(res, "payload", b"") or b"") if res is not None else b""
+    return {
+        "source": "soundcard",
+        "profile": profile,
+        "mcs": idx,
+        "label": table[idx].label,
+        "captured_s": round(float(rx.size) / float(phy.fs), 2),
+        "attempts": [
+            {
+                "label": "on air",
+                "header_ok": bool(getattr(res, "header_ok", False)),
+                "blocks_ok": [bool(b) for b in getattr(res, "blocks_ok", [])],
+                "decoded": payload.decode("utf-8", "replace"),
+                "ok": bool(getattr(res, "ok", False)),
+                "bytes": len(payload),
+                "reported_snr": round(float(getattr(res, "snr_db", 0.0)), 2),
+                "cfo_hz": round(float(getattr(res, "cfo_hz", 0.0)), 1),
+            }
+        ],
+        "elapsed_s": round(elapsed, 2),
+        "waterfall": _waterfall(rx.real, float(phy.fs), cols=64, rows=420) if rx.size else None,
+        "status": soundcard_status(),
+    }
+
+
+def _soundcard_transmit(req: dict) -> dict:
+    profile = str(req.get("profile", "wide"))
+    front = _sc_front_end(profile)
+    modem = front.modem
+    phy = modem.phy
+    table = table_for(phy)
+    idx = int(np.clip(int(req.get("mcs", 0)), 0, len(table) - 1))
+    text = str(req.get("text", ""))[:4096]
+    cap_bytes = chunk_bits(phy, idx) * MAX_BLOCKS // 8
+    data = text.encode("utf-8")[:cap_bytes] or b"halcyon"
+    tx, blocks = modem.build(data, idx, seq=1)
+    air = front.transmit(tx)
+    return {
+        "source": "soundcard",
+        "profile": profile,
+        "ok": True,
+        "airtime_s": round(air, 3),
+        "expected_s": round(float(tx.size) / float(phy.fs), 3),
+        "sent": {
+            "bytes": len(data),
+            "text": data.decode("utf-8", "replace"),
+            "mcs": idx,
+            "label": table[idx].label,
+            "bps": round(info_rate_bps(phy, idx)),
+            "blocks": blocks,
+        },
+        "status": soundcard_status(),
+    }
+
+
 # ----------------------------------------------------------------------- server
 class Api(BaseHTTPRequestHandler):
     server_version = "HalcyonUI/0.1"
@@ -831,6 +986,13 @@ class Api(BaseHTTPRequestHandler):
             return self._json(tci_status())
         if u.path == "/api/cat":
             return self._json(cat_status())
+        if u.path == "/api/soundcard":
+            return self._json(soundcard_status())
+        if u.path == "/api/soundcard/devices":
+            try:
+                return self._json(soundcard_devices())
+            except ValueError as exc:
+                return self._fail(exc)
         if u.path == "/api/cat/rigs":
             q = (parse_qs(u.query).get("q") or [""])[0]
             try:
@@ -895,6 +1057,10 @@ class Api(BaseHTTPRequestHandler):
             "/api/cat/set": _cat_set,
             "/api/cat/command": _cat_command,
             "/api/cat/disconnect": _cat_disconnect,
+            "/api/soundcard/connect": _soundcard_connect,
+            "/api/soundcard/disconnect": _soundcard_disconnect,
+            "/api/soundcard/decode": _soundcard_decode,
+            "/api/soundcard/transmit": _soundcard_transmit,
         }.get(u.path)
         if route is None:
             return self._fail("not found", 404)
@@ -902,7 +1068,7 @@ class Api(BaseHTTPRequestHandler):
             # Radio calls get the radio's own lock: a three-second capture must
             # not block every decode in the console.
             if u.path.startswith(
-                ("/api/radio", "/api/services", "/api/tci", "/api/cat")
+                ("/api/radio", "/api/services", "/api/tci", "/api/cat", "/api/soundcard")
             ):
                 out = route(req)
             else:
