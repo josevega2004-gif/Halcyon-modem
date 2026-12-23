@@ -6,12 +6,13 @@ TUI := $(BUILD)/halcyon-tui
 GUI := $(BUILD)/halcyon-gui
 GTK := $(BUILD)/halcyon-gtk
 STATION := $(BUILD)/halcyon-station
+STGUI := $(BUILD)/halcyon-station-gui
 QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Network 2>/dev/null)
 QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Network 2>/dev/null)
 GTK_CFLAGS := $(shell pkg-config --cflags gtk4 2>/dev/null)
 GTK_LIBS := $(shell pkg-config --libs gtk4 2>/dev/null)
 
-.PHONY: all clean selftest tables tui gui gtk station
+.PHONY: all clean selftest tables tui gui gtk station station-gui
 
 all: $(BIN) $(TUI)
 
@@ -44,10 +45,18 @@ gtk: $(GTK)
 
 # The self-contained station: the modem, ALSA audio and PTT in one binary.
 # No Python console, no browser.  Needs the ALSA headers (libasound2-dev).
-$(STATION): src/station.cpp src/halcyon.cpp include/halcyon.hpp include/halcyon_tables.hpp | $(BUILD)
+$(STATION): src/station.cpp src/halcyon.cpp include/halcyon.hpp include/halcyon_tables.hpp include/station_engine.hpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ src/station.cpp src/halcyon.cpp -lasound
 
 station: $(STATION)
+
+# The self-contained station window: the same engine as halcyon-station plus
+# the web console's look.  Qt is optional, like the gui target above.
+$(STGUI): src/station_gui.cpp src/halcyon.cpp include/halcyon.hpp include/halcyon_tables.hpp include/station_engine.hpp | $(BUILD)
+	@test -n "$(QT_LIBS)" || { echo "Qt 6 Widgets/Network not found (install qt6-base-dev)" >&2; exit 1; }
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -fPIC -o $@ src/station_gui.cpp src/halcyon.cpp $(QT_LIBS) -lasound
+
+station-gui: $(STGUI)
 
 $(BUILD):
 	mkdir -p $(BUILD)
