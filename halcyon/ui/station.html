@@ -214,6 +214,13 @@
   <div class="body">
     <aside>
       <div class="blk">
+        <select class="sel" id="radSrc" style="width:100%" title="the radio to set up">
+          <option value="sc">Sound card · any audio radio</option>
+          <option value="hl2">HL2 · Ethernet radio</option>
+        </select>
+      </div>
+
+      <div class="blk" id="blkHL2" hidden>
         <h3>Radio <em><span class="dot" id="radLed"></span></em></h3>
         <div class="radstate" id="radState">no radio — broadcast a discovery or type an address</div>
         <div class="radrow">
@@ -246,7 +253,7 @@
         <div class="hint">Hermes Lite 2 · HPSDR protocol 1 · UDP 1024</div>
       </div>
 
-      <div class="blk">
+      <div class="blk" id="blkSC">
         <h3>Sound card <em><span class="dot" id="scLed"></span></em></h3>
         <div class="radstate" id="scState">no sound-card radio — any USB or analog rig</div>
         <div class="radrow">
@@ -1091,6 +1098,7 @@ async function applyUiConfig() {
 
 async function boot() {
   await applyUiConfig();
+  radSrcInit();
   const d = await apiGet('/api/modes');
   S.profiles = d.profiles;
   renderBands();
@@ -1393,6 +1401,27 @@ $('#radListen').addEventListener('click', radioListen);
 $('#scConnect').addEventListener('click', scConnect);
 $('#scRefresh').addEventListener('click', scLoadDevices);
 $('#scListen').addEventListener('click', scListen);
+
+/* One radio on screen at a time: the picker chooses the panel and the choice
+   survives a reload.  The sound card is the default because every audio rig —
+   USB, analog, or something that is not an HL2 — arrives that way. */
+function radSrcInit() {
+  const sel = $('#radSrc');
+  let want = 'sc';
+  try { want = localStorage.getItem('halcyon.radSrc') === 'hl2' ? 'hl2' : 'sc'; } catch (e) { /* private mode */ }
+  const show = () => {
+    if (sel) sel.value = want;
+    const a = $('#blkHL2'), b = $('#blkSC');
+    if (a) a.hidden = want !== 'hl2';
+    if (b) b.hidden = want !== 'sc';
+  };
+  show();
+  if (sel) sel.addEventListener('change', () => {
+    want = sel.value === 'hl2' ? 'hl2' : 'sc';
+    try { localStorage.setItem('halcyon.radSrc', want); } catch (e) { /* private mode */ }
+    show();
+  });
+}
 ['#radFreq', '#radRate', '#radLna', '#radDrive'].forEach(sel =>
   $(sel).addEventListener('change', pushRadioSettings));
 $$('#radMode button').forEach(b => b.addEventListener('click', () => {
