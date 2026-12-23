@@ -591,11 +591,30 @@ so it dominates always-on CIR at every measured point.
   | CIR attempts | 1,769 | 658 | **2** | 656 | **0** |
   | reference | 5,763 | 2,225 | 1 | — | 0 |
 
-  The mechanism the external reviewer predicted is REAL in the fading
-  regime: 2 confident wrong codewords from failed-reference blocks
-  (poor channel estimation, above-threshold effective SNR) — and CRC-16
-  caught both, as it caught the reference path's one event (3/3 wrong
-  convergences rejected across both paths; zero accepted).
+  The mechanism the external reviewer predicted is REAL: 2 confident
+  wrong codewords from failed-reference blocks — and CRC-16 caught both,
+  as it caught the reference path's one event (3/3 wrong convergences
+  rejected across both paths; zero accepted).
+
+  **Per-event detail (rerun with event logging, 2026-12-22 ~22:40;
+  aggregates identical to the first run — events reproduce exactly):**
+
+  | path | family/point/seed | iters (of 150) | implied Eb/N0 |
+  |---|---|---|---|
+  | CIR | f2 good@+8, seed 2102 | 25 | +3.01 dB |
+  | CIR | f4 good@+8, seed 4132 | 21 | +1.08 dB |
+  | ref | f4 good@+8, seed 4134 | 118 | +2.14 dB |
+
+  All three sit ABOVE the decoder threshold (implied post-equalisation
+  Eb/N0 +1…+3 dB, LLR scale consistent with the point) at normal
+  convergence depth (21–118 iterations; none are early exits or iteration
+  outliers) — the confident-wrong-codeword mechanism exactly, occurring
+  at the strong testing point where CIR attempts are most numerous
+  (moderate/mod_fast contributed no events).  The positive control is
+  identifiable in the event dump by its empty family context and iters=1
+  (an early event-dump filter mislabelled it as real; corrected reading
+  noted for the record).  Raw: /tmp/pre/e11b0_fading_events.json,
+  /tmp/pre/e11b0_fading_events.log.
 
   **Restated bound (non-zero events — the rule of three does NOT apply):**
   wrong-convergence rate at the fading points 2/1769 = 1.13×10⁻³
