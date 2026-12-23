@@ -78,13 +78,16 @@ union actually *adds* 2–4.5 points at the fading points.
 ## Safety properties (all measured or bounded)
 
 - **False accepts:** an accepted wrong payload requires the LDPC decoder
-  to converge to a valid *wrong* codeword on noise **and** for the block
-  CRC-16 to pass. A 120,000-block noise count found zero wrong
-  convergences in the regime failing blocks actually occupy (≈ −3 dB
-  equivalent), giving a per-attempt false-accept bound of ~1×10⁻⁹ — about
-  one expected event per ~250 years for an unattended receiver at 10⁴
-  failed blocks/day. The bound is stated with its assumptions in the
-  campaign doc.
+  to converge to a valid *wrong* codeword **and** for the block CRC-16 to
+  pass. Measured: **zero false accepts** in 1,769 real fading-regime CIR
+  attempts (where 2 wrong-codeword convergences occurred — CRC caught
+  both, as it caught the reference path's one) plus 120,000 synthetic
+  noise blocks (zero wrong convergences in the deep-noise regime failing
+  blocks occupy). Derived per-attempt false-accept bound at the fading
+  points: ~2×10⁻⁸ to 5×10⁻⁸ — one expected event per ~5–16 years for an
+  unattended receiver at 10⁴ failed blocks/day. These are bounds with
+  stated assumptions, not measured probabilities; the adoption gate
+  independently requires zero false accepts on real captures.
 - **Timing:** healthy frames pay nothing. Deep-signal windows: median
   1.43 s vs 1.68 s without (CIR LLRs converge the LDPC earlier), max
   2.21 s against a 4.7 s budget. Pure-noise windows: CIR is never

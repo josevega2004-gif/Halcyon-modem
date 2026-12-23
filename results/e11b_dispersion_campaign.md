@@ -573,12 +573,44 @@ so it dominates always-on CIR at every measured point.
   "CRC-16 alone suffices" rests on this bound, not on the 0/150 deep-noise
   result.  A same-seed repeat with per-event iteration logging
   (/tmp/pre/e11b0_ldpc_noise_count.py, started 2026-12-22 16:55, seeds
-  700000+level·1000+chunk) is running as a DETERMINISM CHECK — it is not
-  an independent replication and its blocks are not pooled with the
-  counts above; the expected event set is exactly the 120 wrong-codeword
-  events with their iteration counts.  Fresh seeds at −3 dB would tighten
-  the operating-regime bound but at the 10⁻⁹ level that compute is not
-  warranted.
+  700000+level·1000+chunk) COMPLETED 2026-12-22 ~21:00 as a determinism
+  check (not an independent replication; blocks not pooled): all 120
+  wrong-codeword events reproduced exactly (4/47/69 by level), 0 CRC
+  passes, identical final table.  Event detail: iteration counts 10–126
+  (median 27 of 150) — normal convergence depth, not early exits.
+
+  **Fading-regime count (COMPLETE — non-zero; this is the operative
+  fading evidence):** 4 families × [400 moderate@+10 + 400 mod_fast@+10
+  + 200 good@+8], cir_rescue on, per-block ground truth, spy validated
+  (positive control passed; decomposition identity exact: 658 converged
+  + 1111 not = 1769; good-point frame counts reproduce the arbitration
+  battery exactly, 162/162/154/156):
+
+  | path | decodes N | converged | wrong (CRC-rejected) | accepted | false accepts |
+  |---|---|---|---|---|---|
+  | CIR attempts | 1,769 | 658 | **2** | 656 | **0** |
+  | reference | 5,763 | 2,225 | 1 | — | 0 |
+
+  The mechanism the external reviewer predicted is REAL in the fading
+  regime: 2 confident wrong codewords from failed-reference blocks
+  (poor channel estimation, above-threshold effective SNR) — and CRC-16
+  caught both, as it caught the reference path's one event (3/3 wrong
+  convergences rejected across both paths; zero accepted).
+
+  **Restated bound (non-zero events — the rule of three does NOT apply):**
+  wrong-convergence rate at the fading points 2/1769 = 1.13×10⁻³
+  (Poisson-95% upper bound 6.30/1769 = 3.6×10⁻³).  Per-attempt false
+  accept = P(wrong convergence) × P(CRC pass | wrong codeword), the second
+  factor analytical at 2⁻¹⁶ ≈ 1.5×10⁻⁵ (independence assumed; conservative
+  for low-weight patterns).  Bounds: point estimate 1.7×10⁻⁸ per attempt;
+  Poisson-95% 5.4×10⁻⁸ per attempt.  At 10⁴ failed blocks/day that is one
+  expected false accept per ~16 years (point) to ~5 years (bound) — an
+  UNRELIABLE-precision figure by design: zero false accepts were observed
+  in 1,769 fading attempts and 120,000 synthetic blocks, and the bound is
+  derived, not measured.  The deep-noise regime keeps its stronger figure
+  (0/40,000 → 7.5×10⁻⁵ → ~1.1×10⁻⁹ per attempt); the fading figure is the
+  one that governs the field gate, and Amendment 2(b) requires zero false
+  accepts in the field series regardless of these bounds.
 - *Multi-block*: per-block arbitration (retains the most gain; per-block
   CRCs already exist).
 - *ARQ priors on failures* (advisor round 6): when both attempts fail,
