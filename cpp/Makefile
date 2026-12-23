@@ -5,12 +5,13 @@ BIN := $(BUILD)/halcyon-modem
 TUI := $(BUILD)/halcyon-tui
 GUI := $(BUILD)/halcyon-gui
 GTK := $(BUILD)/halcyon-gtk
+STATION := $(BUILD)/halcyon-station
 QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Network 2>/dev/null)
 QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Network 2>/dev/null)
 GTK_CFLAGS := $(shell pkg-config --cflags gtk4 2>/dev/null)
 GTK_LIBS := $(shell pkg-config --libs gtk4 2>/dev/null)
 
-.PHONY: all clean selftest tables tui gui gtk
+.PHONY: all clean selftest tables tui gui gtk station
 
 all: $(BIN) $(TUI)
 
@@ -40,6 +41,13 @@ $(GTK): src/gtk.cpp src/gtk_window.inc | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(GTK_CFLAGS) -o $@ src/gtk.cpp $(GTK_LIBS)
 
 gtk: $(GTK)
+
+# The self-contained station: the modem, ALSA audio and PTT in one binary.
+# No Python console, no browser.  Needs the ALSA headers (libasound2-dev).
+$(STATION): src/station.cpp src/halcyon.cpp include/halcyon.hpp include/halcyon_tables.hpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -o $@ src/station.cpp src/halcyon.cpp -lasound
+
+station: $(STATION)
 
 $(BUILD):
 	mkdir -p $(BUILD)
