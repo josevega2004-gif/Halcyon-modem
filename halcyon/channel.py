@@ -130,8 +130,9 @@ class Channel:
     # Receiver clock error in parts per million: the receiver's sound card
     # samples the burst (1 + drift_ppm*1e-6) times longer than the transmitter
     # made it.  Real USB sound sticks differ by tens of ppm; over a 4.7 s
-    # frame 50 ppm is ~2.3 samples of accumulated timing slip plus a phase
-    # rotation that grows with both time and carrier frequency (each carrier
+    # frame 50 ppm is ~2.8 samples of accumulated timing slip (0.6 samples/s)
+    # plus a phase rotation that grows with both time and carrier frequency
+    # (each carrier
     # sees an apparent offset of ~drift_ppm*1e-6*f_c Hz).  Applied to the
     # signal only; the noise added after it is born on the receiver's clock.
     drift_ppm: float = 0.0
