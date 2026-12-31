@@ -645,6 +645,10 @@ void usage() {
       "No console, no browser.");
 }
 
+#ifndef HALCYON_VERSION
+#define HALCYON_VERSION "unknown"
+#endif
+
 int main(int argc, char** argv) {
   QString data;
   for (int i = 1; i < argc; ++i) {
@@ -653,6 +657,10 @@ int main(int argc, char** argv) {
       data = QString::fromUtf8(argv[++i]);
     } else if (a == "--help" || a == "-h") {
       usage();
+      return 0;
+    } else if (a == "--version" || a == "-V") {
+      // Field captures and bug reports should name the exact code that ran.
+      std::printf("halcyon-station-gui %s\n", HALCYON_VERSION);
       return 0;
     } else {
       std::fprintf(stderr, "halcyon-station-gui: unknown argument %s\n", a.c_str());

@@ -1,5 +1,11 @@
 CXX ?= g++
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -Iinclude
+# Every binary can say what built it (--version): the git describe goes in at
+# compile time so a field capture or a bug report names the exact code.  Falls
+# back to "unknown" outside a git checkout.
+VERSION := $(shell git -C .. describe --tags --always --dirty 2>/dev/null || echo unknown)
+# Single-quoted so the double quotes survive the shell and reach the compiler.
+CXXFLAGS += -DHALCYON_VERSION='"$(VERSION)"'
 BUILD := build
 BIN := $(BUILD)/halcyon-modem
 TUI := $(BUILD)/halcyon-tui

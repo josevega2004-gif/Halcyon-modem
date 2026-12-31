@@ -140,3 +140,32 @@ def test_cpp_receiver_tracks_a_large_carrier_offset():
     tx = _burst(2, 6)
     got = _cpp_rx(_faded(tx, "moderate", 30.0, seed=5, cfo_hz=22.0))
     assert got["header_ok"]
+
+
+def test_deep_rungs_survive_moderate_clock_drift():
+    """Sample-clock drift (real radios: two crystals, tens of ppm apart).
+
+    ``Channel.drift_ppm`` stretches the burst to (1 + ppm*1e-6) of its length:
+    over a 4.7 s deep-rung frame that is a sub-sample timing slip plus a phase
+    rotation growing with both time and carrier frequency, which the fixed
+    ``cfo_hz`` term does not cover.  Measured on AWGN 1 dB above each deep
+    rung's floor (6 seeds): r16 and r32 decode clean at +-20 ppm and collapse
+    at +-50; r64 (the tightest threshold in the ladder) decodes clean at
+    +-10 ppm and collapses at +20.  The short rungs shrug off +-50 ppm.
+
+    This pins the tolerance that exists today so a receiver change that
+    narrows it surfaces in CI.  Widening it -- a per-symbol residual-CFO
+    tracker, or derotation before the equaliser -- is recorded as follow-up
+    work; until then a mixed sound-card pair (e.g. two different USB sticks)
+    should be measured, and deep-rung links want matched or disciplined
+    clocks, or calibration against a known transmit length.
+    """
+    for idx, floor_db, ppm, seeds in ((18, -12.0, 20.0, 4), (20, -18.0, 10.0, 4)):
+        tx = _burst(idx, 1)
+        for d in (0.0, ppm):
+            ok = 0
+            for seed in range(seeds):
+                cap = _faded(tx, "awgn", floor_db, seed, drift_ppm=d)
+                res = MODEM.receive(cap)
+                ok += bool(res.header_ok and res.blocks_ok.all())
+            assert ok == seeds, f"rung {idx} at {d:+.0f} ppm: only {ok}/{seeds} clean"

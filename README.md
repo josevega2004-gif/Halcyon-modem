@@ -925,7 +925,12 @@ preamble+header+ACK cost per exchange.
   `Channel.doppler_scale = 1.0` (the label read at face value would be
   `1/0.42 ≈ 2.38`); keep that in mind when comparing against published
   CCIR-style spread figures, which use the classical U-shaped spectrum
-  besides.
+  besides. And a hardware note the model now covers but the receiver does not
+  yet correct: RX/TX sound cards that differ by tens of ppm stretch the burst
+  (``Channel.drift_ppm``). Measured on AWGN 1 dB above the floor, the deep
+  rungs decode clean at ±20 ppm (r16, r32) and ±10 ppm (r64) but collapse
+  beyond that — deep-rung links want matched or disciplined clocks, or a
+  frame-length calibration, until the receiver learns to track the ramp.
 * **No audio/radio front end.** The modem works in complex baseband; an SSB
   audio path (48 kHz WAV or sound card) is not included yet.
 * **No measurements on air.** Halcyon's numbers come from simulation, not from

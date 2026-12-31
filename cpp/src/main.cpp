@@ -82,6 +82,7 @@ void usage() {
       "  selftest                       modulate and decode every rung\n"
       "  bench --mcs N --snr DB --frames F\n"
       "                                 AWGN block-error bench (add --fading)\n"
+      "  version                        what built this binary\n"
       "\n"
       "options: --data PATH   table file (default: next to the binary,\n"
       "                        /usr/share/halcyon, or cpp/data)\n"
@@ -102,6 +103,13 @@ int main(int argc, char** argv) {
     return 2;
   }
   const std::string cmd = argv[1];
+#ifndef HALCYON_VERSION
+#define HALCYON_VERSION "unknown"
+#endif
+  if (cmd == "--version" || cmd == "version" || cmd == "-V") {
+    std::printf("halcyon-modem %s\n", HALCYON_VERSION);
+    return 0;
+  }
   std::string data;
   std::string text = "test de halcyon k";
   std::string in_path, out_path;
