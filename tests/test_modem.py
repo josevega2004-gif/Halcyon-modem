@@ -519,3 +519,49 @@ def test_cir_rescue_arq_combining_failure_path():
         r2 = MODEM.receive(rx2, prior=r_arb.block_llrs)
         MODEM.cir_rescue = False
         assert r2.ok and r2.payload == data
+
+
+def test_arq_prior_carries_its_variance_units():
+    """Soft-combining converts a prior between equaliser paths' LLR scales.
+
+    The per-cell and scalar-G paths do not agree on the noise-variance
+    reference (measured ~8x apart on the moderate path), so a stored prior
+    must be converted into the current attempt's units.  Same-capture double
+    receives pin the arithmetic: with the stored reference the prior adds at
+    face value; with a deliberately wrong stored reference it is converted by
+    the variance ratio.
+    """
+    rng = np.random.default_rng(3)
+    data = rng.integers(0, 256, chunk_bits(PHY, 2) // 8, dtype=np.uint8).tobytes()
+    tx, _ = MODEM.build(data, 2, seq=1)
+    # Comfortably above the rung threshold so every attempt takes the same
+    # (per-cell) path -- the point here is the prior arithmetic, not decode
+    # outcomes.  (Adding a prior can legitimately flip a failing frame to the
+    # scalar-G fallback, which changes the variance reference; that is the
+    # behaviour under test in the link, not in this unit test.)
+    cap = make_channel("awgn", 8.0, seed=9)(tx)
+    r1 = MODEM.receive(cap)
+    assert r1.header_ok and r1.block_llrs is not None
+    assert r1.block_llr_var is not None
+    assert np.all(r1.blocks_ok)
+    vs = [float(v) for v in r1.block_llr_var]
+    assert all(np.isfinite(vs) and v > 0 for v in vs)
+
+    # Same stored reference: the prior adds at face value (factor 1).
+    r2 = MODEM.receive(cap, prior=r1.block_llrs, prior_var=r1.block_llr_var)
+    assert r2.header_ok
+    for b, (a, c) in enumerate(zip(r2.block_llrs, r1.block_llrs)):
+        np.testing.assert_allclose(a, c + c, rtol=1e-9)
+
+    # Stored reference 16x too large (prior claims more noise than it saw):
+    # LLR ~ 1/var, so the conversion shrinks it... and 16x too small grows it.
+    r3 = MODEM.receive(cap, prior=r1.block_llrs, prior_var=[16.0 * v for v in vs])
+    r4 = MODEM.receive(cap, prior=r1.block_llrs, prior_var=[v / 16.0 for v in vs])
+    for b, c in enumerate(r1.block_llrs):
+        np.testing.assert_allclose(r3.block_llrs[b], c + 16.0 * c, rtol=1e-9)
+        np.testing.assert_allclose(r4.block_llrs[b], c + c / 16.0, rtol=1e-9)
+
+    # No prior_var at all (older callers): face value, unchanged behaviour.
+    r5 = MODEM.receive(cap, prior=r1.block_llrs)
+    for b, (a, c) in enumerate(zip(r5.block_llrs, r1.block_llrs)):
+        np.testing.assert_allclose(a, c + c, rtol=1e-9)

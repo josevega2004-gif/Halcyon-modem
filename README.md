@@ -918,7 +918,14 @@ preamble+header+ACK cost per exchange.
   it cannot the header fails at the now-correct window anyway — plus it is a
   wire-format change that costs two symbols of airtime per frame.
 * **Simplified channel model.** AWGN plus a two/three-tap Watterson-style
-  fading simulator; no real ionospheric measurements.
+  fading simulator; no real ionospheric measurements. One label caveat: the
+  Doppler process is Gaussian-spectrum, so a tap labelled *fd* Hz actually
+  fades with σ ≈ 0.42·fd — "moderate"'s 1 Hz tap is a 0.42 Hz fade. The
+  presets and every table in this README were measured with
+  `Channel.doppler_scale = 1.0` (the label read at face value would be
+  `1/0.42 ≈ 2.38`); keep that in mind when comparing against published
+  CCIR-style spread figures, which use the classical U-shaped spectrum
+  besides.
 * **No audio/radio front end.** The modem works in complex baseband; an SSB
   audio path (48 kHz WAV or sound card) is not included yet.
 * **No measurements on air.** Halcyon's numbers come from simulation, not from

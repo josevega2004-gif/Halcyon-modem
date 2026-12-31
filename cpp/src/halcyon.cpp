@@ -27,9 +27,10 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// The header field widths sum to 60, not the 59 that halcyon/frame.py claims in
-// a comment: 2+2+5+6+16+8+12+5+4.  Python uses sum(widths), so 60 is the wire
-// truth and the CRC covers the first 60 bits.
+// The header field widths sum to 60: 2+2+5+6+16+8+12+5+4.  Python derives it
+// the same way (sum of HEADER_FIELDS widths; frame.py's comment records that
+// this once said 59), so 60 is the wire truth and the CRC covers the first
+// 60 bits.
 constexpr int kHeaderPayloadBits = 60;
 constexpr int kHeaderInfoBits = 76;
 

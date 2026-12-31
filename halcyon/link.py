@@ -131,6 +131,11 @@ class Link:
         seq = 0
         probe = self.cfg.probe_first
         prior: dict[int, np.ndarray] = {}   # block index -> LLRs of failed attempts
+        # The variance reference each stored prior was scaled by.  The receiver's
+        # equaliser paths (per-cell, scalar-G rescue) do not agree on the LLR
+        # scale -- measured ~8x var and ~25x |LLR| apart on the moderate path --
+        # so the prior must carry its units to be combined on the next attempt.
+        prior_var: dict[int, float] = {}
 
         while offset < total:
             cap, n, ranges = self._window(total, offset, mcs_idx, probe)
@@ -145,15 +150,22 @@ class Link:
                 st.frames += 1
                 st.airtime_s += tx.size / fs + self.cfg.turnaround_s
                 res = self.modem.receive(
-                    self._channel(tx), prior=[prior.get(offset + i) for i in remaining]
+                    self._channel(tx),
+                    prior=[prior.get(offset + i) for i in remaining],
+                    prior_var=[prior_var.get(offset + i) for i in remaining],
                 )
                 if res.block_llrs is not None:
                     for k, i in enumerate(remaining):
                         if k < len(res.block_llrs):
                             if res.blocks_ok[k]:
                                 prior.pop(offset + i, None)
+                                prior_var.pop(offset + i, None)
                             else:
                                 prior[offset + i] = res.block_llrs[k]
+                                vs = res.block_llr_var
+                                prior_var[offset + i] = (
+                                    float(vs[k]) if vs is not None and k < len(vs) else None
+                                )
 
                 if not res.header_ok:
                     st.header_failures += 1

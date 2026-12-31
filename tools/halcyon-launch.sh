@@ -21,6 +21,13 @@ listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
 # ------------------------------------------- the self-contained station needs
 # no console at all: build it and open it, done.
 if [ "$WHAT" = "station" ]; then
+    # A first launch compiles the station from scratch: 30-60 s of silence
+    # that reads as "the icon does not work".  Say so up front, but only when
+    # a build is actually due (an up-to-date make no-ops in well under a
+    # second, so it never justifies a notification).
+    if [ ! -x "$BIN/halcyon-station-gui" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send "Halcyon" "Building the station (first launch only), one moment…" || true
+    fi
     make -C "$ROOT/cpp" station-gui >>"$LOG" 2>&1 || {
         command -v notify-send >/dev/null 2>&1 && \
             notify-send "Halcyon" "halcyon-station-gui did not build; see $LOG"

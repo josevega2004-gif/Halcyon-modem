@@ -63,6 +63,16 @@ class RxResult:
     # Per-block LLRs from the last receive, so the link layer can sum a
     # retransmission onto the first attempt instead of starting cold.
     block_llrs: object = None
+    # The noise-variance reference each stored block LLR was scaled by (the
+    # winning equaliser path's var: per-cell mean, scalar-G var, CIR mean, or
+    # the MFSK demap scale).  Soft combining converts a prior from its stored
+    # units to the current attempt's units with this: measured on the moderate
+    # path at 16 dB, the scalar-G rescue's variance reference is ~8x the
+    # per-cell mean and its |LLR|s ~25x smaller (the flat gain also shrinks the
+    # symbols), so an unconverted scalar-G prior contributes almost nothing to
+    # a per-cell attempt, and an unconverted per-cell prior swamps a scalar-G
+    # attempt 25:1.
+    block_llr_var: object = None
 
     @property
     def ok(self) -> bool:
@@ -446,6 +456,7 @@ class Modem:
         self,
         rx: np.ndarray,
         prior: list | None = None,
+        prior_var: list | None = None,
         _acq: tuple[int, float] | None = None,
     ) -> RxResult:
         rx = np.asarray(rx, dtype=complex)
@@ -544,7 +555,7 @@ class Modem:
             # ``Phy.dense_retry_candidates``).  Every delivery is still
             # CRC-gated -- the retry can only turn misses into decodes.
             for cand in self.phy.dense_retry_candidates(rx0, int(start)):
-                res2 = self.receive(rx0, prior, _acq=cand)
+                res2 = self.receive(rx0, prior, prior_var, _acq=cand)
                 if res2.header_ok:
                     return res2
         if hdr is None:
@@ -607,8 +618,16 @@ class Modem:
         code = self.block_code(res.mcs)
         cap = k - 16
 
-        def _decode(llr: np.ndarray):
-            """De-permute, combine repetitions and the ARQ prior, decode, CRC."""
+        def _decode(llr: np.ndarray, var_ref: float):
+            """De-permute, combine repetitions and the ARQ prior, decode, CRC.
+
+            ``var_ref`` is the noise-variance reference this attempt's LLRs
+            were scaled by (per-cell mean, scalar-G var, CIR mean, or the MFSK
+            demap scale).  A stored ARQ prior was scaled by its own attempt's
+            reference, and the equaliser paths do not agree on it (see
+            ``RxResult.block_llr_var``), so the prior is converted into this
+            attempt's units before it is added.
+            """
             flat = np.empty_like(llr)
             flat[perm] = llr  # undo the transmitter-side permutation
             info = flat.reshape(blocks, n)
@@ -619,11 +638,26 @@ class Modem:
                 # the same block. Independent noise looks, so each
                 # retransmission adds about 3 dB of Eb/N0 -- that is how
                 # airtime buys sensitivity when the rate itself is not allowed
-                # to fall any further.
+                # to fall any further.  The prior is first converted from its
+                # stored variance reference to this attempt's: LLR ~ 1/var, so
+                # the conversion is the variance ratio, clamped so one wildly
+                # wrong estimate can neither erase the prior nor let it
+                # dominate the sum.
                 for b_ in range(min(len(prior), info.shape[0])):
                     p_ = prior[b_]
                     if p_ is not None and getattr(p_, 'size', 0) == info.shape[1]:
-                        info[b_] = info[b_] + p_
+                        f = 1.0
+                        if prior_var is not None and b_ < len(prior_var):
+                            pv = prior_var[b_]
+                            if (
+                                pv is not None
+                                and pv > 0.0
+                                and np.isfinite(pv)
+                                and var_ref > 0.0
+                                and np.isfinite(var_ref)
+                            ):
+                                f = float(np.clip(pv / var_ref, 1.0 / 16.0, 16.0))
+                        info[b_] = info[b_] + p_ * f
             ok = np.zeros(blocks, dtype=bool)
             parts: list[np.ndarray] = []
             for b in range(blocks):
@@ -651,17 +685,23 @@ class Modem:
                 X, var, snr = self.phy.demodulate_scalar(
                     rx[p_off : p_off + n_syms * sym_len], n_syms
                 )
-                info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))
+                info, ok, parts = _decode(
+                    self.phy.symbols_to_llr(X, _mode.bps, var), float(var)
+                )
+                blk_var = float(var)
                 if not ok.any():
                     X, var, snr = self._demod_cell(
                         rx[p_off : p_off + n_syms * sym_len], n_syms
                     )
                     info2, ok2, parts2 = _decode(
-                        self.phy.symbols_to_llr(X, _mode.bps, var)
+                        self.phy.symbols_to_llr(X, _mode.bps, var),
+                        float(np.mean(var)),
                     )
                     if ok2.sum() > ok.sum():
                         info, ok, parts = info2, ok2, parts2
+                        blk_var = float(np.mean(var))
                 res.snr_db = snr if np.isfinite(snr) else res.snr_db
+                blk_vars = [blk_var] * blocks
             else:
                 # per_cell: judge each cell by its own |H|^2, so a faded carrier
                 # does not reach the decoder as a confident wrong bit (as in cpp/).
@@ -669,7 +709,11 @@ class Modem:
                     rx[p_off : p_off + n_syms * sym_len], n_syms
                 )
                 res.snr_db = snr if np.isfinite(snr) else snr_h
-                info, ok, parts = _decode(self.phy.symbols_to_llr(X, _mode.bps, var))
+                info, ok, parts = _decode(
+                    self.phy.symbols_to_llr(X, _mode.bps, var), float(np.mean(var))
+                )
+                blk_var = float(np.mean(var))
+                blk_vars = [blk_var] * blocks
                 if ok.sum() < blocks:
                     # The header decoded but blocks are missing: at these depths
                     # the per-cell payload equaliser is noise-dominated even when
@@ -682,10 +726,12 @@ class Modem:
                         rx[p_off : p_off + n_syms * sym_len], n_syms
                     )
                     info2, ok2, parts2 = _decode(
-                        self.phy.symbols_to_llr(X2, _mode.bps, var2)
+                        self.phy.symbols_to_llr(X2, _mode.bps, var2), float(var2)
                     )
                     if ok2.sum() > ok.sum():
                         info, ok, parts = info2, ok2, parts2
+                        blk_var = float(var2)
+                        blk_vars = [blk_var] * blocks
                         res.snr_db = snr2 if np.isfinite(snr2) else res.snr_db
                 if self.cir_rescue and ok.sum() < blocks:
                     # Arbitration attempt (see __init__): CIR last, per block.
@@ -693,7 +739,8 @@ class Modem:
                         rx[p_off : p_off + n_syms * sym_len], n_syms
                     )
                     info3, ok3, parts3 = _decode(
-                        self.phy.symbols_to_llr(X3, _mode.bps, var3)
+                        self.phy.symbols_to_llr(X3, _mode.bps, var3),
+                        float(np.mean(var3)),
                     )
                     for b_ in range(blocks):
                         if ok3[b_] and not ok[b_]:
@@ -701,9 +748,12 @@ class Modem:
                             parts[b_] = parts3[b_]
                             # the ARQ prior must come from the accepted path
                             info[b_] = info3[b_]
+                            blk_vars[b_] = float(np.mean(var3))
         else:
-            info, ok, parts = _decode(llr)
+            info, ok, parts = _decode(llr, float(self.mfsk_scale))
+            blk_vars = [float(self.mfsk_scale)] * blocks
         res.block_llrs = [info[b_].copy() for b_ in range(info.shape[0])]
+        res.block_llr_var = blk_vars
         res.blocks_ok = ok
         res.block_bits = parts
         if parts and any(ok):
