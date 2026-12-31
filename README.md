@@ -931,6 +931,17 @@ preamble+header+ACK cost per exchange.
   rungs decode clean at ±20 ppm (r16, r32) and ±10 ppm (r64) but collapse
   beyond that — deep-rung links want matched or disciplined clocks, or a
   frame-length calibration, until the receiver learns to track the ramp.
+  An AFC in the receiver is genuinely hard at those depths, and the obvious
+  designs were tried and measured before settling on the guidance above:
+  per-symbol pilot-phase line fits corrupt the equaliser on rippled fading
+  channels (rotating before the complex pilot interpolation is not the
+  interpolation of the rotation), and at -12 dB the per-pilot sub-window
+  slopes carry ~±0.002 rad/Hz of noise against a 1e-4..1e-3 rad/Hz signal —
+  the information is buried 10x under the phase noise of the very carriers
+  it would be read from.  The designs that can work are decision-directed
+  tracking on the deep rungs' own repetition structure, a joint 2-D
+  (time × frequency) piecewise-constant equaliser basis, or a bounded
+  decode-retry grid over drift — all larger projects than a pilot filter.
 * **No audio/radio front end.** The modem works in complex baseband; an SSB
   audio path (48 kHz WAV or sound card) is not included yet.
 * **No measurements on air.** Halcyon's numbers come from simulation, not from

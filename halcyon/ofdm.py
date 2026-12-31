@@ -176,6 +176,10 @@ class Phy:
         self.data = np.array([int(b) for b in self.active if int(b) not in pset])
         self.n_data = int(self.data.size)
         self.n_pilots = int(self.pilots.size)
+        # Carrier frequencies in Hz: the drift fit models phase as linear in
+        # frequency, and the de-rotation has to be evaluated at the data bins.
+        self.pilot_freqs = self.pilots * self.fs / self.n_fft
+        self.data_freqs = self.data * self.fs / self.n_fft
         self.sym_len = self.n_fft + self.cp
         self.sym_time = self.sym_len / self.fs
         self.bandwidth_hz = float(self.active.size * self.fs / self.n_fft)
@@ -305,6 +309,7 @@ class Phy:
     def demodulate(
         self, rx: np.ndarray, n_syms: int, per_cell: bool = False
     ) -> tuple[np.ndarray, float | np.ndarray, float]:
+
         """Return (equalised data symbols (S,n_data), noise var, SNR dB).
 
         With ``per_cell`` the variance is the ``(S, n_data)`` array a cell's
@@ -312,7 +317,16 @@ class Phy:
         grows where the channel is weak, which is what the C++ receiver feeds its
         demapper.  The scalar return is the average-power reference and is what
         the reported S/N is computed from.
-        """
+
+        Drift (sample-clock difference) is tracked in ``demodulate_scalar``,
+        whose flat gain is what a long-window ramp actually damages; the
+        per-symbol estimates here already follow the ramp through the pilots
+        (a data carrier interpolates between pilots two bins away, and the
+        ramp changes 2*pi*drift*t*4*bin across that gap — sub-degree over a
+        frame), and rotating before the complex interpolation would corrupt
+        the estimate on rippled channels: rotate-then-interpolate is not the
+        interpolation of the rotation.
+"""
         rx = np.asarray(rx)
         Y = np.empty((n_syms, self.n_fft), dtype=complex)
         for s in range(n_syms):
@@ -394,15 +408,18 @@ class Phy:
             Y[s] = np.fft.fft(seg)
         Hp = Y[:, self.pilots] / self.pilot_syms[None, :]
         # Residual-CFO slope from sub-window gains (see docstring).  The
-        # splits are exact for every window the modem builds (all are
-        # multiples of 8 symbols down to n=8); anything else keeps flat gain.
+        # sub-windows use linspace edges so odd window lengths are covered too;
+        # the original code required n_syms % W == 0 and silently skipped the
+        # fit when it failed.  Divisible windows keep the exact equal slices.
         T = self.sym_len / self.fs
         W = min(16, max(1, n_syms // 8))
         df = 0.0
-        if W >= 2 and n_syms % W == 0:
-            per = n_syms // W
-            Hs = Hp[: W * per].reshape(W, -1).mean(axis=1)
-            ts = (np.arange(W) + 0.5) * per * T
+        edges = np.linspace(0, n_syms, W + 1).astype(int)
+        sub_ok = W >= 2 and np.all(np.diff(edges) >= 2)
+        if sub_ok:
+            Hw = np.array([Hp[edges[i] : edges[i + 1]].mean(axis=0) for i in range(W)])
+            Hs = Hw.mean(axis=1)  # the per-sub-window flat gain (scalar)
+            ts = (edges[:-1] + np.diff(edges) / 2.0).astype(float) * T
             ph = np.unwrap(np.angle(Hs))
             wt = np.abs(Hs)
             tbar = float(ts.mean())
@@ -410,6 +427,7 @@ class Phy:
             den = float(np.sum(wt * (ts - tbar) ** 2))
             if den > 0.0:
                 df = float(np.sum(wt * (ts - tbar) * (ph - pbar))) / den
+                per = int(np.min(np.diff(edges)))
                 lim = np.pi / (per * T)  # one sub-window must stay inside pi
                 df = 0.0 if abs(df) > 2.0 * lim else float(np.clip(df, -lim, lim))
         rot = np.exp(-1j * df * (np.arange(n_syms) * T))

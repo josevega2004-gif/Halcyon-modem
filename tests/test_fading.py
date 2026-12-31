@@ -154,11 +154,16 @@ def test_deep_rungs_survive_moderate_clock_drift():
     +-10 ppm and collapses at +20.  The short rungs shrug off +-50 ppm.
 
     This pins the tolerance that exists today so a receiver change that
-    narrows it surfaces in CI.  Widening it -- a per-symbol residual-CFO
-    tracker, or derotation before the equaliser -- is recorded as follow-up
-    work; until then a mixed sound-card pair (e.g. two different USB sticks)
-    should be measured, and deep-rung links want matched or disciplined
-    clocks, or calibration against a known transmit length.
+    narrows or widens it surfaces in CI.  Widening it by AFC was measured,
+    not just proposed: per-symbol pilot-phase line fits corrupt the equaliser
+    on rippled fading channels, and at -12 dB the per-pilot sub-window slopes
+    carry ~10x the noise of the drift signal itself -- see the channel-model
+    note in the README.  The viable follow-ups are decision-directed tracking
+    on the repetition structure, a joint time x frequency equaliser basis, or
+    a bounded decode-retry grid over drift.  Until one lands, a mixed
+    sound-card pair (e.g. two different USB sticks) should be measured
+    on the bench, and deep-rung links want matched or disciplined clocks, or
+    calibration against a known transmit length.
     """
     for idx, floor_db, ppm, seeds in ((18, -12.0, 20.0, 4), (20, -18.0, 10.0, 4)):
         tx = _burst(idx, 1)
